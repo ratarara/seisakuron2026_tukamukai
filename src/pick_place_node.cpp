@@ -979,7 +979,7 @@ bool run_lift_place(
 bool run_fingertip_zero(
   PickAndPlace & robot, const rclcpp::Logger & logger, const double x, const double y,
   const double tip_z, const double finger_length, const double speed, CompConfig comp,
-  const double planar_tol_deg)
+  const double planar_tol_deg, const bool comp_stop_on_fail)
 {
   comp.enabled = true;
   comp.use_z = true;
@@ -1002,8 +1002,8 @@ bool run_fingertip_zero(
     step(robot.move_gripper_angle(PickAndPlace::GRIPPER_CLOSE), "close the fingers") &&
     step(robot.move_arm_planar(to_pose(above), planar_tol_deg, logger, "move above"),
     "move above") &&
-    step(robot.move_hand_compensated(to_pose(hand), speed, comp, offset, logger, "go down"),
-    "go down");
+    step(robot.move_hand_compensated(
+      to_pose(hand), speed, comp, offset, logger, "go down", comp_stop_on_fail), "go down");
   if (ok) {
     RCLCPP_INFO(
       logger, "[fingertip_zero] The fingertip is now at height %.3f m. Measure from the "
@@ -1754,6 +1754,7 @@ int main(int argc, char ** argv)
   const double fill_release_dz = node->get_parameter_or<double>("fill_release_dz", 0.007);
   CompConfig comp;
   comp.enabled = node->get_parameter_or<bool>("comp_enabled", true);
+  const bool comp_stop_on_fail = node->get_parameter_or<bool>("comp_stop_on_fail", true);
   comp.tol = node->get_parameter_or<double>("comp_tol_mm", 1.0) / 1000.0;
   comp.max_iter = node->get_parameter_or<int>("comp_max_iter", 2);
   comp.max_total = node->get_parameter_or<double>("comp_max_mm", 15.0) / 1000.0;
@@ -1812,7 +1813,7 @@ int main(int argc, char ** argv)
     fill_place_open_deg, hand_offset_deg, planar_tol_deg, comp,
     node->get_parameter_or<double>("grasp_tilt_front_deg", -1.5),
     node->get_parameter_or<double>("grasp_check_min_deg", 0.0),
-    node->get_parameter_or<bool>("comp_stop_on_fail", true),
+    comp_stop_on_fail,
     node->get_parameter_or<bool>("refine_stop_on_fail", true)};
 
   // lift_place モードは、今の姿勢とグリッパのまま始める（home に戻らない）
@@ -1878,7 +1879,8 @@ int main(int argc, char ** argv)
     keep_gripper = true;
   } else if (mode == "fingertip_zero") {
     ok = run_fingertip_zero(
-      controller, logger, tip_x, tip_y, tip_z, finger_length, tip_speed, comp, planar_tol_deg);
+      controller, logger, tip_x, tip_y, tip_z, finger_length, tip_speed, comp, planar_tol_deg,
+      comp_stop_on_fail);
     keep_pose = true;     // 定規で測れるよう、その位置のままにする
     keep_gripper = true;
   } else if (mode == "pick_move") {
