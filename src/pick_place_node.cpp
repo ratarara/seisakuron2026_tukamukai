@@ -458,7 +458,8 @@ public:
   // （上で横の位置を合わせたあと、下ろすときも同じだけずらすため）
   bool correct_position(
     const geometry_msgs::msg::Pose & target, const double speed, const CompConfig & comp,
-    Offset & offset, const rclcpp::Logger & logger, const std::string & what)
+    Offset & offset, const rclcpp::Logger & logger, const std::string & what,
+    const bool stop_on_fail = true)
   {
     for (int k = 0; ; ++k) {
       std::this_thread::sleep_for(std::chrono::milliseconds(500));  // 止まるのを待つ
@@ -480,13 +481,27 @@ public:
       const bool tilt_ok = std::hypot(erx, ery) < comp.tol_tilt;
       if (std::hypot(ex, ey) < comp.tol && std::abs(ez) < comp.tol && tilt_ok) {return true;}
       if (k >= comp.max_iter) {
-        RCLCPP_WARN(logger, "[comp] %s: still %.1f mm off after %d tries", what.c_str(),
-          std::hypot(ex, ey) * 1000.0, k);
-        return true;  // ずれが残っても、動作は続ける
+        if (stop_on_fail) {
+          RCLCPP_ERROR(
+            logger, "[comp] stopped at %s: offset remains dx=%+.1f dy=%+.1f dz=%+.1f mm, "
+            "tilt rx=%+.2f ry=%+.2f deg after %d tries", what.c_str(), ex * 1000.0,
+            ey * 1000.0, ez * 1000.0, angles::to_degrees(erx), angles::to_degrees(ery), k);
+          return false;
+        }
+        RCLCPP_WARN(logger, "[comp] %s: offset remains %.1f mm after %d tries; continuing",
+          what.c_str(), std::hypot(ex, ey) * 1000.0, k);
+        return true;
       }
 
       Offset next{offset.x - ex, offset.y - ey, offset.z - ez, offset.rx - erx, offset.ry - ery};
       if (std::hypot(next.rx, next.ry) > comp.max_tilt) {
+        if (stop_on_fail) {
+          RCLCPP_ERROR(
+            logger, "[comp] stopped at %s: tilt correction %.2f deg exceeds limit %.2f deg",
+            what.c_str(), angles::to_degrees(std::hypot(next.rx, next.ry)),
+            angles::to_degrees(comp.max_tilt));
+          return false;
+        }
         RCLCPP_WARN(
           logger, "[comp] %s: tilt correction %.1f deg is over the limit %.1f deg. "
           "Tilt not corrected.", what.c_str(), angles::to_degrees(std::hypot(next.rx, next.ry)),
@@ -496,6 +511,13 @@ public:
       }
       if (std::hypot(next.x, next.y, next.z) > comp.max_total) {
         // 測り間違いなどで大きく動くのを防ぐ
+        if (stop_on_fail) {
+          RCLCPP_ERROR(
+            logger, "[comp] stopped at %s: correction %.2f mm exceeds limit %.2f mm",
+            what.c_str(), std::hypot(next.x, next.y, next.z) * 1000.0,
+            comp.max_total * 1000.0);
+          return false;
+        }
         RCLCPP_WARN(
           logger, "[comp] %s: correction %.1f mm is over the limit %.1f mm. Not corrected.",
           what.c_str(), std::hypot(next.x, next.y, next.z) * 1000.0, comp.max_total * 1000.0);
@@ -521,7 +543,8 @@ public:
   // 指令は、持ち越した offset だけ最初からずらしておく
   bool move_hand_compensated(
     const geometry_msgs::msg::Pose & target, const double speed, const CompConfig & comp,
-    Offset & offset, const rclcpp::Logger & logger, const std::string & what)
+    Offset & offset, const rclcpp::Logger & logger, const std::string & what,
+    const bool stop_on_fail = true)
   {
     geometry_msgs::msg::Pose command = target;
     if (comp.enabled) {
@@ -536,7 +559,8 @@ public:
     {
       return false;
     }
-    return !comp.enabled || correct_position(target, speed, comp, offset, logger, what);
+    return !comp.enabled || correct_position(target, speed, comp, offset, logger, what,
+      stop_on_fail);
   }
 
   // 手を pose にして、腕を「平らな形」にする：上腕のねじり（twist）と前腕のねじり
@@ -1017,6 +1041,8 @@ struct MotionConfig
   // 握ったあと、指の角度がこれより小さければ「何もつかめていない」とみなして止める [deg]。
   // 0 以下なら止めない（角度の表示だけ）。取っ手（厚さ 4 mm）を挟むと指は閉じきらない
   double grasp_check_min_deg;
+  bool comp_stop_on_fail;
+  bool refine_stop_on_fail;
 };
 
 // 手の向きを選ぶ（腕は動かさない）。届く候補がなければ false
@@ -1060,6 +1086,8 @@ bool pick_and_place_piece(
     logger, "[pick_move] piece %c: piece yaw %.1f -> %.1f, hand yaw %.1f -> %.1f "
     "(wrist turn %.1f%s) [deg]", m.kind, m.pick_piece_deg, m.place_piece_deg, yaw.pick_hand,
     yaw.place_hand, yaw.wrist_turn, yaw.flipped ? ", handle grasped from the other side" : "");
+  const std::string piece_context = "piece " + std::string(1, m.kind) + " (" +
+    std::to_string(m.pick_x) + ", " + std::to_string(m.pick_y) + ")";
 
   bool stopped = false;
   const auto step = [&logger](const bool ok, const char * what) {
@@ -1076,7 +1104,9 @@ bool pick_and_place_piece(
   Offset at_place;
   const auto compensated = [&](const HandPose & to, Offset & offset, const char * what) {
       return step(
-        robot.move_hand_compensated(to_pose(to), c.speed, c.comp, offset, logger, what), what);
+        robot.move_hand_compensated(
+          to_pose(to), c.speed, c.comp, offset, logger, piece_context + ": " + what,
+          c.comp_stop_on_fail), what);
     };
   // つかむために下ろすときだけ、手を grasp_tilt_front_deg だけ傾けた向きを目標にする
   // （base_link の y 軸まわりに +θ 回すと、指先は後ろへ θ 傾く）
@@ -1085,19 +1115,36 @@ bool pick_and_place_piece(
       target.orientation = tilt_orientation(
         target.orientation, 0.0, angles::from_degrees(-c.grasp_tilt_front_deg));
       return step(
-        robot.move_hand_compensated(target, c.speed, c.comp, offset, logger, what), what);
+        robot.move_hand_compensated(
+          target, c.speed, c.comp, offset, logger, piece_context + ": " + what,
+          c.comp_stop_on_fail), what);
     };
   // 握ったあとの指の角度を表示し、閉じきっていたら（空振り）指を開いて持ち上げ、止める
   const auto check_grasp = [&]() {
       const double deg = angles::to_degrees(robot.current_gripper_angle());
-      if (std::isnan(deg)) {return true;}  // 読めないときは止めない
+      if (std::isnan(deg)) {
+        if (c.grasp_check_min_deg > 0.0) {
+          RCLCPP_ERROR(
+            logger, "[pick_move] stopped at piece %c (%.3f, %.3f): grasp check could not read "
+            "finger angle (threshold %.2f deg)", m.kind, m.pick_x, m.pick_y,
+            c.grasp_check_min_deg);
+          robot.move_gripper_angle(angles::from_degrees(c.pick_open_deg));
+          straight(above, "lift (grasp angle unavailable)");
+          return false;
+        }
+        RCLCPP_INFO(logger, "[pick_move] finger angle unavailable; grasp check is off");
+        return true;
+      }
       const bool ok = c.grasp_check_min_deg <= 0.0 || deg >= c.grasp_check_min_deg;
       RCLCPP_INFO(
         logger, "[pick_move] finger angle after grasp: %.2f deg (check %s %.2f)", deg,
         c.grasp_check_min_deg <= 0.0 ? "off," : (ok ? "OK >=" : "FAILED <"),
         c.grasp_check_min_deg);
       if (!ok) {
-        RCLCPP_ERROR(logger, "[pick_move] nothing in the hand; open and lift");
+        RCLCPP_ERROR(
+          logger, "[pick_move] stopped at piece %c (%.3f, %.3f): grasp check failed, "
+          "finger angle %.2f deg is below %.2f deg", m.kind, m.pick_x, m.pick_y, deg,
+          c.grasp_check_min_deg);
         robot.move_gripper_angle(angles::from_degrees(c.pick_open_deg));
         straight(above, "lift (empty)");
       }
@@ -1111,7 +1158,9 @@ bool pick_and_place_piece(
     "move above the piece") &&
     step(
     !c.comp.enabled ||
-    robot.correct_position(to_pose(above), c.speed, c.comp, at_pick, logger, "above the piece"),
+    robot.correct_position(
+      to_pose(above), c.speed, c.comp, at_pick, logger, piece_context + ": above the piece",
+      c.comp_stop_on_fail),
     "correct above the piece") &&
     step(robot.move_gripper_angle(angles::from_degrees(c.pick_open_deg)), "open") &&
     compensated_tilted(pick, at_pick, "go down") &&
@@ -1314,16 +1363,25 @@ std::vector<tukamukai::DetectedPiece> wait_fresh_pieces(
 
 // つかむ前に、ピースの真上へ動いて撮り直し、m の位置と向き（と yaw）を直す。
 // 真上で見つからない・届かないときは、もとの値のまま（撮影姿勢 A の結果でつかむ）
-void refine_from_above(
+bool refine_from_above(
   PickAndPlace & robot, const rclcpp::Logger & logger, const rclcpp::Node::SharedPtr & node,
   const tf2_ros::Buffer & buffer, const tukamukai::CaseFrame & frame, const ObserveConfig & o,
-  const MotionConfig & c, PieceMove & m, tukamukai::GraspYaw & yaw)
+  const MotionConfig & c, const size_t piece_index, PieceMove & m, tukamukai::GraspYaw & yaw)
 {
+  const auto failed = [&](const char * reason) {
+      if (c.refine_stop_on_fail) {
+        RCLCPP_ERROR(
+          logger, "[refine] stopped at piece %zu (%c, %.3f, %.3f): %s", piece_index, m.kind,
+          m.pick_x, m.pick_y, reason);
+        return false;
+      }
+      RCLCPP_WARN(logger, "[refine] %s; continuing with initial estimate", reason);
+      return true;
+    };
   for (int iter = 0; iter < o.refine_max_iter; ++iter) {
     const HandPose hover{m.pick_x, m.pick_y, c.pick_z + c.dz, -180.0, 0.0, yaw.pick_hand};
     if (!robot.move_arm_planar(to_pose(hover), c.planar_tol_deg, logger, "look from above")) {
-      RCLCPP_WARN(logger, "[refine] could not move above the piece; use the first detection");
-      return;
+      return failed("could not move above the piece (planar motion failed)");
     }
     const auto detected = wait_fresh_pieces(node, buffer, o);
     // 同じ種類で、今の推定に一番近いもの
@@ -1340,10 +1398,11 @@ void refine_from_above(
       }
     }
     if (best == nullptr) {
-      RCLCPP_WARN(
-        logger, "[refine] %c not seen within %.0f mm from above (%zu pieces seen); "
-        "use the current estimate", m.kind, o.refine_max_shift * 1000.0, detected.size());
-      return;
+      char reason[160];
+      std::snprintf(reason, sizeof(reason),
+        "%c not seen within %.1f mm from above (%zu pieces seen)", m.kind,
+        o.refine_max_shift * 1000.0, detected.size());
+      return failed(reason);
     }
     // 向きは、今の推定と近いときだけ使う（形の対称性で 180° 違う値が出ることがあるため）
     const double new_deg = angles::to_degrees(best->yaw);
@@ -1354,8 +1413,7 @@ void refine_from_above(
     if (std::abs(turn) < 20.0) {next.pick_piece_deg = new_deg;}
     tukamukai::GraspYaw next_yaw{};
     if (!choose_yaw_for(robot, logger, next, c, next_yaw)) {
-      RCLCPP_WARN(logger, "[refine] refined pose is out of reach; keep the previous one");
-      return;
+      return failed("refined pose is out of reach");
     }
     RCLCPP_INFO(
       logger, "[refine] %d: (%.3f, %.3f) yaw %.1f -> (%.3f, %.3f) yaw %.1f  "
@@ -1364,8 +1422,9 @@ void refine_from_above(
       std::abs(turn) < 20.0 ? "" : ", yaw not used");
     m = next;
     yaw = next_yaw;
-    if (best_dist < o.refine_done) {return;}
+    if (best_dist < o.refine_done) {return true;}
   }
+  return true;
 }
 
 // 1 個ずつ「撮影姿勢で撮る → 次に置く種類のピースを 1 個つかんで置く」を繰り返す。
@@ -1457,7 +1516,9 @@ bool run_fill_4x4_observe(
         chosen->x, chosen->y, angles::to_degrees(chosen->yaw));
       return false;
     }
-    refine_from_above(robot, logger, node, buffer, frame, o, c, m, yaw);
+    if (!refine_from_above(robot, logger, node, buffer, frame, o, c, i + 1, m, yaw)) {
+      return false;
+    }
     RCLCPP_INFO(
       logger, "[fill] %zu: %c  %s at (%.3f, %.3f) yaw %.0f  ->  place (%.3f, %.3f) yaw %.0f "
       "(wrist turn %.0f)", i + 1, p.kind, chosen->frame.c_str(), m.pick_x, m.pick_y,
@@ -1750,7 +1811,9 @@ int main(int argc, char ** argv)
     PICK.z, fill_release_dz, fill_lift_dz, lift_speed, pick_grasp_deg, gripper_open_deg,
     fill_place_open_deg, hand_offset_deg, planar_tol_deg, comp,
     node->get_parameter_or<double>("grasp_tilt_front_deg", -1.5),
-    node->get_parameter_or<double>("grasp_check_min_deg", 0.0)};
+    node->get_parameter_or<double>("grasp_check_min_deg", 0.0),
+    node->get_parameter_or<bool>("comp_stop_on_fail", true),
+    node->get_parameter_or<bool>("refine_stop_on_fail", true)};
 
   // lift_place モードは、今の姿勢とグリッパのまま始める（home に戻らない）
   const bool keep_start = (mode == "lift_place");

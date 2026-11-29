@@ -104,6 +104,9 @@ NODE_ARGS = {
     'refine_done_mm': (
         '2.0', float, 'fill_4x4 (camera): stop looking again when the shift is below this [mm]',
     ),
+    'refine_stop_on_fail': (
+        'true', bool, 'fill_4x4 (camera): stop at the piece if refinement fails',
+    ),
     'grasp_check_min_deg': (
         '0.0', float, 'stop if the finger angle after grasping is below this [deg] '
         '(empty hand). 0 = only print the angle',
@@ -115,6 +118,9 @@ NODE_ARGS = {
     'comp_tol_mm': ('1.0', float, 'pick_move mode: do not correct errors smaller than this [mm]'),
     'comp_max_iter': ('2', int, 'pick_move mode: max number of correction moves'),
     'comp_max_mm': ('15.0', float, 'pick_move mode: max total correction [mm] (safety)'),
+    'comp_stop_on_fail': (
+        'true', bool, 'pick_move / fill_4x4: stop if compensation fails or exceeds a limit',
+    ),
     'comp_use_z': ('false', bool, 'pick_move mode: also correct the height'),
     'comp_fake_error_mm': ('0.0', float, 'test on Mock only: pretend a y error [mm]'),
     'grasp_tilt_front_deg': (
