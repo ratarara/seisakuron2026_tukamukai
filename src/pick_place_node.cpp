@@ -60,15 +60,53 @@ struct CompConfig
   // 試験用：測ったずれに、横（y）にこの量を足す [m]。Mock は腕が指令どおりに止まり、
   // ずれが 0 なので、補正の動きを確かめるときに使う。実機では 0 のままにする
   double fake_error_y = 0.0;
+  // 手の傾き（前後・左右）も補正するか。腕や手の重さで手首が下がると、手の前側が下がるように
+  // 傾く（2026-11-08、実機でつかむとき）。位置と同じく、傾いた分だけ逆に傾けた向きを指令する
+  bool use_tilt = true;
+  double tol_tilt = 0.5 * M_PI / 180.0;   // これより小さい傾きは補正しない [rad]
+  double max_tilt = 6.0 * M_PI / 180.0;   // 傾けて指令する量の上限 [rad]。超えたら補正しない
+  // 試験用：測った傾きに、base_link の y 軸まわりにこの量を足す [rad]（Mock は傾かないため）
+  double fake_tilt_y = 0.0;
 };
 
-// 指令のずらし量 [m]
+// 指令のずらし量（位置 [m] と、base_link の x・y 軸まわりの傾き [rad]）
 struct Offset
 {
   double x = 0.0;
   double y = 0.0;
   double z = 0.0;
+  double rx = 0.0;
+  double ry = 0.0;
 };
+
+// 手の向き q を、base_link の x・y 軸まわりに (rx, ry) だけ回す（小さな角度の補正用）
+geometry_msgs::msg::Quaternion tilt_orientation(
+  const geometry_msgs::msg::Quaternion & q, const double rx, const double ry)
+{
+  const double angle = std::hypot(rx, ry);
+  if (angle < 1e-9) {return q;}
+  tf2::Quaternion q_tilt;
+  q_tilt.setRotation(tf2::Vector3(rx / angle, ry / angle, 0.0), angle);
+  tf2::Quaternion q_in;
+  tf2::fromMsg(q, q_in);
+  return tf2::toMsg((q_tilt * q_in).normalized());
+}
+
+// 実際の手の向きが、目標の向きから base_link の x・y 軸まわりにどれだけ傾いているか [rad]
+std::pair<double, double> tilt_error(
+  const geometry_msgs::msg::Quaternion & actual, const geometry_msgs::msg::Quaternion & target)
+{
+  tf2::Quaternion qa;
+  tf2::Quaternion qt;
+  tf2::fromMsg(actual, qa);
+  tf2::fromMsg(target, qt);
+  const tf2::Quaternion qe = (qa * qt.inverse()).normalized();
+  double angle = qe.getAngle();  // 0〜2π
+  if (angle > M_PI) {angle -= 2.0 * M_PI;}
+  if (std::abs(angle) < 1e-9) {return {0.0, 0.0};}
+  const tf2::Vector3 axis = qe.getAxis();
+  return {axis.x() * angle, axis.y() * angle};
+}
 
 class PickAndPlace
 {
@@ -309,16 +347,23 @@ public:
     }
     if (!confirm_step(what)) {return false;}
 
-    // 経路の長さ（今の手の位置から、waypoints を順にたどった距離）
-    geometry_msgs::msg::Point prev = move_group_arm_->getCurrentPose().pose.position;
+    // 経路の長さ（今の手の位置から、waypoints を順にたどった距離）と、手の向きの変わる角度
+    const auto start = move_group_arm_->getCurrentPose().pose;
+    geometry_msgs::msg::Point prev = start.position;
     double length = 0.0;
     for (const auto & w : waypoints) {
       length += std::hypot(
         w.position.x - prev.x, w.position.y - prev.y, w.position.z - prev.z);
       prev = w.position;
     }
-    // もう着いている（0.5 mm 未満）ときは動かない。短すぎる経路は計算できないため
-    if (length < 0.0005) {return true;}
+    tf2::Quaternion q_start;
+    tf2::Quaternion q_goal;
+    tf2::fromMsg(start.orientation, q_start);
+    tf2::fromMsg(waypoints.back().orientation, q_goal);
+    const double turn = q_start.angleShortestPath(q_goal);  // [rad]
+    // もう着いている（0.5 mm 未満、かつ向きの差 0.1° 未満）ときは動かない。
+    // 向きだけを直すとき（傾きの補正）は、位置がほとんど変わらなくても動く
+    if (length < 0.0005 && turn < angles::from_degrees(0.1)) {return true;}
 
     moveit_msgs::msg::RobotTrajectory trajectory;
     const double eef_step = 0.001;  // 1 mm ごとに経路を計算する
@@ -346,8 +391,10 @@ public:
       if (!allow_partial) {return false;}
     }
 
-    // 一定の速さで動くよう、各点の時刻を付け直す（点は経路上にほぼ等間隔に並ぶ）
-    const double duration = std::max(length * fraction / speed, 0.1);
+    // 一定の速さで動くよう、各点の時刻を付け直す（点は経路上にほぼ等間隔に並ぶ）。
+    // 向きを変えるときは、毎秒 10° より速く回らないようにする
+    const double duration = std::max(
+      {length * fraction / speed, turn / angles::from_degrees(10.0), 0.1});
     for (size_t i = 0; i < points.size(); ++i) {
       const double t = duration * static_cast<double>(i) / static_cast<double>(points.size() - 1);
       points[i].time_from_start = rclcpp::Duration::from_seconds(t);
@@ -415,23 +462,38 @@ public:
   {
     for (int k = 0; ; ++k) {
       std::this_thread::sleep_for(std::chrono::milliseconds(500));  // 止まるのを待つ
-      const auto actual = move_group_arm_->getCurrentPose().pose.position;
+      const auto actual_pose = move_group_arm_->getCurrentPose().pose;
+      const auto & actual = actual_pose.position;
       const double ex = actual.x - target.position.x;
       const double ey = actual.y - target.position.y + comp.fake_error_y;
       const double ez = comp.use_z ? actual.z - target.position.z : 0.0;
+      auto [erx, ery] = tilt_error(actual_pose.orientation, target.orientation);
+      ery += comp.fake_tilt_y;
+      if (!comp.use_tilt) {erx = ery = 0.0;}
       RCLCPP_INFO(
-        logger, "[comp] %s: try %d error dx=%+.1f dy=%+.1f dz=%+.1f [mm]%s", what.c_str(), k,
-        ex * 1000.0, ey * 1000.0, (actual.z - target.position.z) * 1000.0,
-        comp.use_z ? "" : " (z not corrected)");
+        logger, "[comp] %s: try %d error dx=%+.1f dy=%+.1f dz=%+.1f [mm]%s, "
+        "tilt rx=%+.2f ry=%+.2f [deg]%s", what.c_str(), k, ex * 1000.0, ey * 1000.0,
+        (actual.z - target.position.z) * 1000.0, comp.use_z ? "" : " (z not corrected)",
+        angles::to_degrees(erx), angles::to_degrees(ery),
+        comp.use_tilt ? "" : " (tilt not corrected)");
 
-      if (std::hypot(ex, ey) < comp.tol && std::abs(ez) < comp.tol) {return true;}
+      const bool tilt_ok = std::hypot(erx, ery) < comp.tol_tilt;
+      if (std::hypot(ex, ey) < comp.tol && std::abs(ez) < comp.tol && tilt_ok) {return true;}
       if (k >= comp.max_iter) {
         RCLCPP_WARN(logger, "[comp] %s: still %.1f mm off after %d tries", what.c_str(),
           std::hypot(ex, ey) * 1000.0, k);
         return true;  // ずれが残っても、動作は続ける
       }
 
-      Offset next{offset.x - ex, offset.y - ey, offset.z - ez};
+      Offset next{offset.x - ex, offset.y - ey, offset.z - ez, offset.rx - erx, offset.ry - ery};
+      if (std::hypot(next.rx, next.ry) > comp.max_tilt) {
+        RCLCPP_WARN(
+          logger, "[comp] %s: tilt correction %.1f deg is over the limit %.1f deg. "
+          "Tilt not corrected.", what.c_str(), angles::to_degrees(std::hypot(next.rx, next.ry)),
+          angles::to_degrees(comp.max_tilt));
+        next.rx = offset.rx;
+        next.ry = offset.ry;
+      }
       if (std::hypot(next.x, next.y, next.z) > comp.max_total) {
         // 測り間違いなどで大きく動くのを防ぐ
         RCLCPP_WARN(
@@ -444,6 +506,7 @@ public:
       command.position.x += offset.x;
       command.position.y += offset.y;
       command.position.z += offset.z;
+      command.orientation = tilt_orientation(target.orientation, offset.rx, offset.ry);
       bool stopped = false;
       if (!move_hand_cartesian(
           {command}, speed, nullptr, logger, stopped,
@@ -465,6 +528,7 @@ public:
       command.position.x += offset.x;
       command.position.y += offset.y;
       command.position.z += offset.z;
+      command.orientation = tilt_orientation(target.orientation, offset.rx, offset.ry);
     }
     bool stopped = false;
     if (!move_hand_cartesian(
@@ -1074,6 +1138,32 @@ std::vector<PickSpot> tray_spots(
 // 認識のノードは 1 枚の画像のピースを同じ時刻で出す。画像ごとに番号（piece_L_0 と piece_L_1）が
 // 入れ替わることがあるので、違う画像の tf を混ぜると 2 つが同じピースを指すおそれがある。
 // そのため、同じ時刻の tf だけをまとめて使う（新しい時刻から順に、そろうものを探す）
+// tf にある piece_<種類>_<番号> を、時刻ごとにまとめて読む（max_age_sec 秒より古いものは除く）
+std::map<int64_t, std::vector<tukamukai::DetectedPiece>> read_piece_tf(
+  const rclcpp::Node::SharedPtr & node, const tf2_ros::Buffer & buffer,
+  const std::string & base_frame, const double max_age_sec)
+{
+  std::map<int64_t, std::vector<tukamukai::DetectedPiece>> by_stamp;
+  for (const auto & name : buffer.getAllFrameNames()) {
+    const auto kind = tukamukai::kind_from_frame(name);
+    if (!kind) {continue;}
+    geometry_msgs::msg::TransformStamped t;
+    try {
+      t = buffer.lookupTransform(base_frame, name, tf2::TimePointZero);
+    } catch (const tf2::TransformException &) {
+      continue;
+    }
+    const rclcpp::Time stamp(t.header.stamp, RCL_ROS_TIME);
+    if (stamp.nanoseconds() != 0 && (node->now() - stamp).seconds() > max_age_sec) {
+      continue;
+    }
+    by_stamp[stamp.nanoseconds()].push_back(
+      {*kind, t.transform.translation.x, t.transform.translation.y,
+        tf2::getYaw(t.transform.rotation), name});
+  }
+  return by_stamp;
+}
+
 std::optional<std::vector<PickSpot>> tf_spots(
   const rclcpp::Node::SharedPtr & node, const tf2_ros::Buffer & buffer,
   const std::vector<tukamukai::Placement> & solution, const std::string & base_frame,
@@ -1082,24 +1172,7 @@ std::optional<std::vector<PickSpot>> tf_spots(
   const auto deadline = node->now() + rclcpp::Duration::from_seconds(wait_sec);
   std::string error;
   for (;; ) {
-    std::map<int64_t, std::vector<tukamukai::DetectedPiece>> by_stamp;
-    for (const auto & name : buffer.getAllFrameNames()) {
-      const auto kind = tukamukai::kind_from_frame(name);
-      if (!kind) {continue;}
-      geometry_msgs::msg::TransformStamped t;
-      try {
-        t = buffer.lookupTransform(base_frame, name, tf2::TimePointZero);
-      } catch (const tf2::TransformException &) {
-        continue;
-      }
-      const rclcpp::Time stamp(t.header.stamp, RCL_ROS_TIME);
-      if (stamp.nanoseconds() != 0 && (node->now() - stamp).seconds() > max_age_sec) {
-        continue;
-      }
-      by_stamp[stamp.nanoseconds()].push_back(
-        {*kind, t.transform.translation.x, t.transform.translation.y,
-          tf2::getYaw(t.transform.rotation), name});
-    }
+    const auto by_stamp = read_piece_tf(node, buffer, base_frame, max_age_sec);
     if (by_stamp.empty()) {
       tukamukai::assign_pieces(solution, {}, error);  // 足りないものを error に書くため
     }
@@ -1170,6 +1243,107 @@ bool run_fill_4x4(
     }
   }
   RCLCPP_INFO(logger, "[fill] finished: all %zu pieces placed", moves.size());
+  return true;
+}
+
+// 撮影姿勢（手を真下に向けた姿勢）と、撮り直しの設定
+struct ObserveConfig
+{
+  HandPose observe;        // ピースの置き場を見る姿勢（撮影姿勢 A）
+  HandPose show;           // 置き終わったあと、ケースを見せる姿勢（撮影姿勢 B）
+  bool show_at_end;        // 置き終わったら show の姿勢に動くか
+  double settle_sec;       // 撮影姿勢に着いてから、この時間より後に撮った画像だけを使う [s]
+  double wait_sec;         // 撮影姿勢で、ピースが見つかるまで待つ時間 [s]
+  double case_margin;      // ケースの周りのこの幅 [m] にあるピースは、置いたものとみなしてつかまない
+  double show_hold_sec;    // show の姿勢で止まっている時間 [s]
+};
+
+// 1 個ずつ「撮影姿勢で撮る → 次に置く種類のピースを 1 個つかんで置く」を繰り返す。
+// 毎回撮り直すので、ピースが動いても次の画像の位置を使える。ケースの中のピースはつかまない
+bool run_fill_4x4_observe(
+  PickAndPlace & robot, const rclcpp::Logger & logger, const rclcpp::Node::SharedPtr & node,
+  const tf2_ros::Buffer & buffer, const tukamukai::CaseFrame & frame,
+  const std::vector<tukamukai::Placement> & solution, const ObserveConfig & o,
+  const MotionConfig & c)
+{
+  RCLCPP_INFO(logger, "[fill] solution:\n%s", tukamukai::render(4, 4, solution).c_str());
+  for (size_t i = 0; i < solution.size(); ++i) {
+    const auto & p = solution[i];
+    RCLCPP_INFO(logger, "[fill] ===== piece %zu / %zu : %c =====", i + 1, solution.size(), p.kind);
+
+    // 撮影姿勢へ動き、着いたあとに撮った画像の結果を待つ
+    const auto & a = o.observe;
+    if (!robot.control_arm(a.x, a.y, a.z, a.roll, a.pitch, a.yaw)) {
+      RCLCPP_ERROR(logger, "[fill] could not move to the observation pose");
+      return false;
+    }
+    const auto arrived = node->now();
+    const int64_t min_stamp = (arrived +
+      rclcpp::Duration::from_seconds(o.settle_sec)).nanoseconds();
+    const auto deadline = arrived + rclcpp::Duration::from_seconds(o.settle_sec + o.wait_sec);
+    std::optional<tukamukai::DetectedPiece> chosen;
+    std::vector<tukamukai::DetectedPiece> last_seen;  // 見つからなかったときに表示する
+    bool fresh = false;
+    for (;; ) {
+      // 着いたあとに撮った画像のうち、一番新しいもの
+      const auto by_stamp = read_piece_tf(node, buffer, "base_link", 1e9);
+      if (!by_stamp.empty() && by_stamp.rbegin()->first >= min_stamp) {
+        const auto & detected = by_stamp.rbegin()->second;
+        fresh = true;
+        last_seen = detected;
+        const auto index =
+          tukamukai::choose_piece(detected, p.kind, frame, 4, 4, o.case_margin);
+        if (index) {
+          chosen = detected[*index];
+          break;
+        }
+      }
+      if (node->now() > deadline) {break;}
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (!chosen) {
+      RCLCPP_ERROR(
+        logger, "[fill] no %c piece found outside the case within %.1f s. "
+        "Is the recognizer running? Is the piece in view?", p.kind, o.settle_sec + o.wait_sec);
+      if (!fresh) {
+        RCLCPP_ERROR(
+          logger, "[fill]   no tf from images taken after arriving at the observation pose "
+          "(recognizer not running, camera moving, or no piece found in the image)");
+      }
+      for (const auto & d : last_seen) {
+        RCLCPP_ERROR(
+          logger, "[fill]   seen: %s at (%.3f, %.3f) yaw %.0f%s", d.frame.c_str(), d.x, d.y,
+          angles::to_degrees(d.yaw),
+          tukamukai::in_case(d.x, d.y, frame, 4, 4, o.case_margin) ? "  (in the case)" : "");
+      }
+      return false;
+    }
+
+    const auto target = tukamukai::placement_in_robot(p, frame);
+    const PieceMove m{
+      p.kind, chosen->x, chosen->y, angles::to_degrees(chosen->yaw),
+      target.x, target.y, angles::to_degrees(target.yaw)};
+    tukamukai::GraspYaw yaw{};
+    if (!choose_yaw_for(robot, logger, m, c, yaw)) {
+      RCLCPP_ERROR(logger, "[fill] %s is out of reach", chosen->frame.c_str());
+      return false;
+    }
+    RCLCPP_INFO(
+      logger, "[fill] %zu: %c  %s at (%.3f, %.3f) yaw %.0f  ->  place (%.3f, %.3f) yaw %.0f "
+      "(wrist turn %.0f)", i + 1, p.kind, chosen->frame.c_str(), m.pick_x, m.pick_y,
+      m.pick_piece_deg, m.place_x, m.place_y, m.place_piece_deg, yaw.wrist_turn);
+    if (!pick_and_place_piece(robot, logger, m, c, yaw)) {
+      RCLCPP_ERROR(logger, "[fill] stopped at piece %zu (%c)", i + 1, p.kind);
+      return false;
+    }
+  }
+  RCLCPP_INFO(logger, "[fill] finished: all %zu pieces placed", solution.size());
+  if (o.show_at_end) {
+    const auto & s = o.show;
+    if (robot.control_arm(s.x, s.y, s.z, s.roll, s.pitch, s.yaw)) {
+      std::this_thread::sleep_for(std::chrono::duration<double>(o.show_hold_sec));
+    }
+  }
   return true;
 }
 
@@ -1360,6 +1534,22 @@ int main(int argc, char ** argv)
   const std::string piece_source = node->get_parameter_or<std::string>("piece_source", "tray");
   const double tf_wait_sec = node->get_parameter_or<double>("tf_wait_sec", 5.0);
   const double tf_max_age_sec = node->get_parameter_or<double>("tf_max_age_sec", 5.0);
+  // fill_4x4（piece_source:=camera）：撮影姿勢 A（置き場を見る）と B（ケースを見せる）。
+  // 手を真下に向けた姿勢。2026-11-02 に、写る範囲と届くかを Mock で確かめた値（docs/real_robot.md）
+  const ObserveConfig observe_cfg{
+    {node->get_parameter_or<double>("observe_x", 0.29),
+      node->get_parameter_or<double>("observe_y", 0.17),
+      node->get_parameter_or<double>("observe_z", 0.30), -180.0, 0.0,
+      node->get_parameter_or<double>("observe_yaw", -90.0)},
+    {node->get_parameter_or<double>("show_x", 0.31),
+      node->get_parameter_or<double>("show_y", 0.02),
+      node->get_parameter_or<double>("show_z", 0.30), -180.0, 0.0,
+      node->get_parameter_or<double>("show_yaw", -90.0)},
+    node->get_parameter_or<bool>("show_at_end", true),
+    node->get_parameter_or<double>("observe_settle_sec", 1.0),
+    node->get_parameter_or<double>("observe_wait_sec", 5.0),
+    node->get_parameter_or<double>("case_margin", 0.01),
+    node->get_parameter_or<double>("show_hold_sec", 3.0)};
   // tf を受け取り始めるのは時間がかかるので、最初に作っておく
   const auto tf_buffer = std::make_shared<tf2_ros::Buffer>(node->get_clock());
   const auto tf_listener = std::make_shared<tf2_ros::TransformListener>(*tf_buffer, node, false);
@@ -1375,6 +1565,11 @@ int main(int argc, char ** argv)
   comp.max_total = node->get_parameter_or<double>("comp_max_mm", 15.0) / 1000.0;
   comp.use_z = node->get_parameter_or<bool>("comp_use_z", false);
   comp.fake_error_y = node->get_parameter_or<double>("comp_fake_error_mm", 0.0) / 1000.0;
+  comp.use_tilt = node->get_parameter_or<bool>("comp_use_tilt", true);
+  comp.tol_tilt = angles::from_degrees(node->get_parameter_or<double>("comp_tol_tilt_deg", 0.5));
+  comp.max_tilt = angles::from_degrees(node->get_parameter_or<double>("comp_max_tilt_deg", 6.0));
+  comp.fake_tilt_y =
+    angles::from_degrees(node->get_parameter_or<double>("comp_fake_tilt_deg", 0.0));
   const double planar_tol_deg = node->get_parameter_or<double>("planar_tol_deg", 5.0);
   const double tip_x = node->get_parameter_or<double>("tip_x", 0.25);
   const double tip_y = node->get_parameter_or<double>("tip_y", 0.0);
@@ -1503,18 +1698,27 @@ int main(int argc, char ** argv)
       case_x, case_y, 0.0, angles::from_degrees(case_yaw_deg), tukamukai::kDefaultCellSize};
     const auto solution = tukamukai::solve(4, 4, {{'I', 1}, {'S', 1}, {'L', 2}});
     std::optional<std::vector<PickSpot>> spots;
+    const bool use_camera = (piece_source == "camera");
     if (!solution) {
       RCLCPP_ERROR(logger, "[fill] no solution for 4x4 with I, S, L, L");
+    } else if (use_camera) {
+      // 1 個ごとに撮影姿勢で撮り直す（下の run_fill_4x4_observe）
     } else if (piece_source == "tray") {
       spots = tray_spots(solution->size(), tray_x, tray_y, tray_dx, tray_dy, tray_piece_deg);
     } else if (piece_source == "tf") {
       spots = tf_spots(
         node, *tf_buffer, *solution, "base_link", tf_wait_sec, tf_max_age_sec, logger);
     } else {
-      RCLCPP_ERROR(logger, "[fill] unknown piece_source: %s (tray / tf)", piece_source.c_str());
+      RCLCPP_ERROR(
+        logger, "[fill] unknown piece_source: %s (tray / tf / camera)", piece_source.c_str());
     }
-    ok = spots.has_value() &&
-      run_fill_4x4(controller, logger, frame, *solution, *spots, piece_source == "tray", motion);
+    if (use_camera) {
+      ok = solution.has_value() && run_fill_4x4_observe(
+        controller, logger, node, *tf_buffer, frame, *solution, observe_cfg, motion);
+    } else {
+      ok = spots.has_value() &&
+        run_fill_4x4(controller, logger, frame, *solution, *spots, piece_source == "tray", motion);
+    }
     keep_gripper = true;
   } else if (keep_start) {
     ok = run_lift_place(controller, logger, lift_dz, lift_speed, gripper_open_deg);
