@@ -47,6 +47,17 @@ FILL_ARGS = {
     'refine_max_iter': ('2', 'look again from above the piece this many times (0 = off)'),
     'grasp_check_min_deg': ('0.0', 'stop if the finger angle after grasping is below this'),
     'pick_z': ('0.109', 'hand height [m] when grasping'),
+    'fill_release_dz': ('0.007', 'fill_4x4 mode: release this much [m] above pick_z'),
+    'hand_offset_deg': (
+        '0.0', 'hand yaw - piece yaw [deg] (0: fingers across the handle thickness)',
+    ),
+    'grasp_tilt_front_deg': (
+        '-1.5',
+        'pick_move / fill_4x4: target hand tilt [deg] when going down to grasp '
+        '(+ = fingertip to the front)',
+    ),
+    'comp_max_mm': ('15.0', 'pick_move mode: max total correction [mm] (safety)'),
+    'comp_max_tilt_deg': ('6.0', 'max total tilt correction [deg] (safety)'),
     'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),
