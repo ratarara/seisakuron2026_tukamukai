@@ -66,6 +66,10 @@ NODE_ARGS = {
     'case_x': ('0.22', float, 'fill_4x4 mode: x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', float, 'fill_4x4 mode: y [m] of the case corner'),
     'case_yaw_deg': ('0.0', float, 'fill_4x4 mode: case yaw [deg]'),
+    'place_order': (
+        'walls_first', str, 'fill_4x4 mode: walls_first = place pieces so that few go into a gap '
+        'closed on both sides (from a corner), solver = the order of the solver (#91)',
+    ),
     'tray_x': ('0.20', float, 'fill_4x4 mode: x [m] of the first waiting piece (handle)'),
     'tray_y': ('0.12', float, 'fill_4x4 mode: y [m] of the first waiting piece (handle)'),
     'tray_dx': ('0.08', float, 'fill_4x4 mode: spacing [m] of the waiting pieces along x'),

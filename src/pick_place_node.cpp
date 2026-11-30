@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -45,6 +46,7 @@
 #include "tukamukai/board_geometry.hpp"
 #include "tukamukai/grasp_yaw.hpp"
 #include "tukamukai/piece_assignment.hpp"
+#include "tukamukai/place_order.hpp"
 #include "tukamukai/solver.hpp"
 
 using MoveGroupInterface = moveit::planning_interface::MoveGroupInterface;
@@ -1896,7 +1898,44 @@ int main(int argc, char ** argv)
   } else if (mode == "fill_4x4") {
     const tukamukai::CaseFrame frame{
       case_x, case_y, 0.0, angles::from_degrees(case_yaw_deg), tukamukai::kDefaultCellSize};
-    const auto solution = tukamukai::solve(4, 4, {{'I', 1}, {'S', 1}, {'L', 2}});
+    auto solution = tukamukai::solve(4, 4, {{'I', 1}, {'S', 1}, {'L', 2}});
+    // ソルバーの出した順。決め打ちの置き場（tray）は、この順で 1 番目から割り当てる
+    // （docs/real_robot.md の表・図と同じ並び。置く順番を変えても置き場の並びは変えない）
+    const auto solver_order = solution;
+    // 置く順番（#91）。walls_first：枠や置いたピースに両側から挟まれるすき間に入れる回数が
+    // 少なくなる順（角から詰める）。solver：ソルバーが出した順のまま
+    const std::string place_order =
+      node->get_parameter_or<std::string>("place_order", "walls_first");
+    if (solution && place_order == "walls_first") {
+      *solution = tukamukai::order_walls_first(4, 4, *solution);
+    } else if (solution && place_order != "solver") {
+      RCLCPP_ERROR(
+        logger, "[fill] unknown place_order: %s (walls_first / solver)", place_order.c_str());
+      solution.reset();
+    }
+    if (solution) {
+      // 置く順番と、置くときに挟まれる軸の数（0〜2。2 は上下・左右とも挟まれて入れにくい）
+      std::set<tukamukai::Cell> occupied;
+      std::string text;
+      for (size_t i = 0; i < solution->size(); ++i) {
+        const auto & p = (*solution)[i];
+        const auto c = tukamukai::place_contact(4, 4, occupied, p);
+        char line[160];
+        std::snprintf(
+          line, sizeof(line), "\n  %zu: %c cells", i + 1, p.kind);
+        text += line;
+        for (const auto & cell : p.cells) {
+          std::snprintf(line, sizeof(line), " (%d,%d)", cell.row, cell.col);
+          text += line;
+        }
+        std::snprintf(
+          line, sizeof(line), "  pinched %d, corner cells %d, contact %d",
+          c.pinched_axes, c.corner_cells, c.contact);
+        text += line;
+        occupied.insert(p.cells.begin(), p.cells.end());
+      }
+      RCLCPP_INFO(logger, "[fill] place order (%s):%s", place_order.c_str(), text.c_str());
+    }
     std::optional<std::vector<PickSpot>> spots;
     const bool use_camera = (piece_source == "camera");
     if (!solution) {
@@ -1904,7 +1943,15 @@ int main(int argc, char ** argv)
     } else if (use_camera) {
       // 1 個ごとに撮影姿勢で撮り直す（下の run_fill_4x4_observe）
     } else if (piece_source == "tray") {
-      spots = tray_spots(solution->size(), tray_x, tray_y, tray_dx, tray_dy, tray_piece_deg);
+      const auto by_solver =
+        tray_spots(solver_order->size(), tray_x, tray_y, tray_dx, tray_dy, tray_piece_deg);
+      // 置く順番に並べ直す（同じマスを占めるピースの置き場を使う）
+      spots.emplace();
+      for (const auto & p : *solution) {
+        for (size_t j = 0; j < solver_order->size(); ++j) {
+          if ((*solver_order)[j].cells == p.cells) {spots->push_back(by_solver[j]);}
+        }
+      }
     } else if (piece_source == "tf") {
       spots = tf_spots(
         node, *tf_buffer, *solution, "base_link", tf_wait_sec, tf_max_age_sec, logger);
