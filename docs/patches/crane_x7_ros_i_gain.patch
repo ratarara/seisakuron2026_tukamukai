@@ -1,0 +1,33 @@
+diff --git a/crane_x7_control/src/crane_x7_hardware.cpp b/crane_x7_control/src/crane_x7_hardware.cpp
+index aed9e9b..a07bbb8 100644
+--- a/crane_x7_control/src/crane_x7_hardware.cpp
++++ b/crane_x7_control/src/crane_x7_hardware.cpp
+@@ -27,7 +27,11 @@ namespace crane_x7_control
+ static rclcpp::Logger LOGGER = rclcpp::get_logger("CraneX7Hardware");
+ constexpr auto GROUP_NAME = "arm";
+ constexpr auto START_P_GAIN = 800;
+-constexpr auto START_I_GAIN = 0;
++// tukamukai: 自重で目標の手前で止まるずれ（定常偏差）を減らすため、腕に小さい I ゲインを入れる。
++// ハンドは握ったまま積分がたまって発熱するので 0 のまま（HAND_I_GAIN）
++constexpr auto START_I_GAIN = 100;
++constexpr auto HAND_JOINT_NAME = "joint_hand";
++constexpr auto HAND_I_GAIN = 0;
+ constexpr auto START_D_GAIN = 0;
+ constexpr auto STOP_P_GAIN = 5;
+ constexpr auto STOP_I_GAIN = 0;
+@@ -195,6 +199,15 @@ CallbackReturn CraneX7Hardware::on_activate(const rclcpp_lifecycle::State & /*pr
+     RCLCPP_ERROR(LOGGER, "Failed to set PID gains.");
+     return CallbackReturn::ERROR;
+   }
++  if (!hardware_->write_position_pid_gain(
++      HAND_JOINT_NAME, START_P_GAIN, HAND_I_GAIN, START_D_GAIN))
++  {
++    RCLCPP_ERROR(LOGGER, "Failed to set PID gains of the hand.");
++    return CallbackReturn::ERROR;
++  }
++  RCLCPP_INFO(
++    LOGGER, "Position PID gains: arm P=%d I=%d D=%d, hand I=%d",
++    START_P_GAIN, START_I_GAIN, START_D_GAIN, HAND_I_GAIN);
+ 
+   if (!hardware_->torque_on(GROUP_NAME)) {
+     RCLCPP_ERROR(LOGGER, "Failed to set torque on.");
