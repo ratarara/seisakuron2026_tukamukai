@@ -435,8 +435,6 @@ class ColorObjectDetector(Node):
                     2
                 )
 
-
-
                 # 色の枠の左上に番号を表示
                 label_y = max(y - 10, 20)
 
@@ -495,6 +493,13 @@ class ColorObjectDetector(Node):
                     cv2.CHAIN_APPROX_SIMPLE
                 )
 
+                height, width = frame.shape[:2]
+
+                center_x = width // 2
+                center_y = height // 2
+
+                black_detected = False
+
                 for black_contour in black_contours:
 
                     black_area = cv2.contourArea(black_contour)
@@ -516,6 +521,9 @@ class ColorObjectDetector(Node):
                     black_cx = bx + bw // 2
                     black_cy = by + bh //2
 
+                    relative_x = black_cx - center_x
+                    relative_y = black_cy - center_y
+
                     # 黒い領域の中心に黄色い点
                     cv2.circle(
                         frame,
@@ -524,6 +532,11 @@ class ColorObjectDetector(Node):
                         (0, 255, 255),
                         -1
                     )
+                    black_detected = True
+
+                if not black_detected:
+                    relative_x = 0,
+                    relative_y = 0,
 
                 # 白い領域を検出
 
