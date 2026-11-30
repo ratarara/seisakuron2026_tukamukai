@@ -10,7 +10,7 @@
 int main()
 {
   const tukamukai::PieceCounts pieces{
-    {'I', 2}, {'O', 2}, {'T', 4}, {'S', 2}, {'Z', 2}, {'J', 2}, {'L', 2}};
+    {'I', 2}, {'O', 3}, {'T', 2}, {'S', 2}, {'Z', 2}, {'J', 3}, {'L', 2}};
 
   const auto start = std::chrono::steady_clock::now();
   const auto result = tukamukai::solve(8, 8, pieces);

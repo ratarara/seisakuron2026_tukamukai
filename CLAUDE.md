@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - ピースは**一段（2D）**のみ。積み上げはしない
 - ピースの種類は**色と形**で認識する（テトリス標準色：I=水色、O=黄、T=紫、S=緑、Z=赤、J=青、L=オレンジ）。赤・オレンジ・黄は照明で混ざりやすいので、輪郭（マス数・形）で二重チェックする
-- ケースは **8×8マス**（ピース16個分）の予定。デモ時間を考え、一部を最初から埋めた状態から残りを解く案も検討中
+- ケースは **8×8マス**（ピース16個分）の予定。ピースは **O・J が3個、I・T・S・Z・L が2個**（2026-11-30 決定、#10）。デモ時間を考え、一部を最初から埋めた状態から残りを解く案も検討中
 - **中間発表の目標**：4×4 をピース4つ（I・S・L・L の3種類：水色・緑・オレンジ）で埋める。色相が離れていて認識しやすく、S・L は非対称なので回転の確認にもなる（2026-10-05 決定）
 
 ## 処理の流れ
@@ -91,6 +91,8 @@ colcon test --packages-select tukamukai && colcon test-result --verbose
 
 ## 開発ルール
 
+- ライセンスは **GPL-3.0-or-later**（`LICENSE`、2026-11-16 に Apache-2.0 から変更）。著作権者は「2026 つかむ会（比屋根佳歩、石川奈々美、堀円香、キンジュンウ）」
+- PR と main への push のたびに、GitHub Actions（`.github/workflows/build_and_test.yml`）が `ros:jazzy-ros-base` の上でビルドと `colcon test` を行う。crane_x7_* と realsense2_camera は rosdep で入らない・起動にしか使わないので飛ばしている。ビルドに新しい依存を足すときは、rosdep で入るか確かめる
 - `main` に直接 push しない。作業ごとに `feature/<内容>` ブランチを切って PR でマージ
 - PR の説明に `Closes #<Issue番号>` を書いて Issue と紐づける
 - Issue は1回の講義で終わるサイズに切る。ラベル：認識／ソルバー／動作計画／ハード／調査／バグ
@@ -112,8 +114,8 @@ colcon test --packages-select tukamukai && colcon test-result --verbose
 
 - 全体が CRANE-X7 の作業範囲とカメラ画角に収まるか（1マスは 20mm に決定済み。8×8 のケース内寸は 160mm）
 - 取っ手の形と位置（J・L は重心が角に寄っていて、重心を中心にした土台は 10mm 角まで。#13）
-- ピースの種類ごとの個数（T は偶数。T なしなら J+L も偶数）
-- メンバーの担当、Backlog の URL、中間・最終発表の日程、LICENSE の種類（README に TODO として残っている）
+- メンバーの担当、Backlog の URL、中間・最終発表の日程（README に TODO として残っている）
 - 先輩のリポジトリをベースにする場合、元リポジトリ・ライセンス・差分を README に記載
 - `.gitignore` がまだない（`build/` `install/` `log/` を入れる）
-- 余裕があれば：GitHub Actions でテストを自動実行、認識結果と解の画面表示（デモ用）
+- 余裕があれば：認識結果と解の画面表示（デモ用）
+- 著作権表示のチェック（ament_copyright）はスキップ中。全ファイルの先頭に GPL-3.0 の著作権表示を入れたら、CMakeLists.txt のスキップを外す

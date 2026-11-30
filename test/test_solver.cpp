@@ -94,6 +94,13 @@ TEST(Solver, Solve8x8Mixed)
   expect_valid(8, 8, pieces, {}, tukamukai::solve(8, 8, pieces));
 }
 
+TEST(Solver, Solve8x8FinalPieces)
+{
+  // 最終発表で使う 16 個（2026-11-30 決定、hardware/dimensions.md）
+  const PieceCounts pieces{{'I', 2}, {'O', 3}, {'T', 2}, {'S', 2}, {'Z', 2}, {'J', 3}, {'L', 2}};
+  expect_valid(8, 8, pieces, {}, tukamukai::solve(8, 8, pieces));
+}
+
 TEST(Solver, SolveWithFilledCells)
 {
   std::set<Cell> filled;  // 上 2 行は最初から埋まっている
@@ -143,11 +150,21 @@ TEST(Solver, InvalidArguments)
   EXPECT_THROW(tukamukai::solve(4, 4, {{'X', 4}}), std::invalid_argument);
   EXPECT_THROW(tukamukai::solve(9, 8, {{'O', 18}}), std::invalid_argument);
 }
-
 TEST(Solver, Render)
 {
   const std::set<Cell> filled{{0, 0}, {0, 1}, {0, 2}, {0, 3}};
   const auto result = tukamukai::solve(2, 4, {{'I', 1}}, filled);
   ASSERT_TRUE(result.has_value());
   EXPECT_EQ(tukamukai::render(2, 4, *result, filled), "# # # #\nI I I I");
+}
+TEST(Solver, Solve4x4WithISLL)
+{
+  const PieceCounts pieces{{'I', 1}, {'S', 1}, {'L', 2}};
+  expect_valid(4, 4, pieces, {}, tukamukai::solve(4, 4, pieces));
+}
+
+TEST(Solver, CannotSolve4x4WithISSL)
+{
+  const PieceCounts pieces{{'I', 1}, {'S', 2}, {'L', 1}};
+  EXPECT_FALSE(tukamukai::solve(4, 4, pieces).has_value());
 }

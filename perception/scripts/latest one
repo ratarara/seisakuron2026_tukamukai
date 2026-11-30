@@ -22,6 +22,27 @@ TETROMINOES = {
         [0, 1, 1],
         [1, 1, 0]
     ],
+
+    "O-TYPE": [
+        [1, 1],
+        [1, 1]
+    ],
+
+    "T-TYPE": [
+        [1, 1, 1],
+        [0, 1, 0]
+    ],
+
+    "S-TYPE":[
+        [1, 1, 0],
+        [0, 1, 1]
+    ],
+
+    "*L-TYPE":[
+        [0, 1],
+        [0, 1],
+        [1, 1]
+    ],
 }
 
 
@@ -197,13 +218,25 @@ class ColorObjectDetector(Node):
         # 色の設定（HSV）
         self.colors = {
             'ORANGE': [
-                ([5, 100, 100], [25, 255, 255])
+                ([5, 100, 100], [10, 255, 255])
+            ],
+            'daidai': [
+                ([15, 100, 100], [20, 255, 255])
+            ],
+            'yellow': [
+                ([20, 100, 100], [30, 255, 255])
             ],
             'GREEN': [
-                ([30, 50, 40], [90, 255, 255])
+                ([70, 50, 40], [90, 255, 255])
+            ],
+            'SKY BLUE': [
+                ([90, 70, 50], [110, 255, 255])
             ],
             'BLUE': [
-                ([90, 70, 50], [130, 255, 255])
+                ([110, 70, 50], [130, 255, 255])
+            ],
+            'PURPLE': [
+                ([140, 70, 50], [170, 255, 255])
             ]
         }
 
@@ -402,8 +435,6 @@ class ColorObjectDetector(Node):
                     2
                 )
 
-
-
                 # 色の枠の左上に番号を表示
                 label_y = max(y - 10, 20)
 
@@ -442,6 +473,70 @@ class ColorObjectDetector(Node):
                     (5, 5),
                     0
                 )
+
+               # 黒い領域を検出
+                black_mask = cv2.inRange(
+                    hsv,
+                    np.array([0, 0, 0]),
+                    np.array([179, 255, 58])
+                )
+
+                black_msk = cv2.morphologyEx(
+                    black_mask,
+                    cv2.MORPH_OPEN,
+                    kernel
+                )
+
+                black_contours, _ = cv2.findContours(
+                    black_mask,
+                    cv2.RETR_EXTERNAL,
+                    cv2.CHAIN_APPROX_SIMPLE
+                )
+
+                height, width = frame.shape[:2]
+
+                center_x = width // 2
+                center_y = height // 2
+
+                black_detected = False
+
+                for black_contour in black_contours:
+
+                    black_area = cv2.contourArea(black_contour)
+
+                    if black_area < 15:
+                        continue
+
+                    bx, by, bw, bh = cv2.boundingRect(black_contour)
+
+                    # 黒い領域を黄色い四角で囲む
+                    cv2.rectangle(
+                        frame,
+                        (bx, by),
+                        (bx + bw, by + bh),
+                        (0, 0, 0),
+                        2
+                    )
+
+                    black_cx = bx + bw // 2
+                    black_cy = by + bh //2
+
+                    relative_x = black_cx - center_x
+                    relative_y = black_cy - center_y
+
+                    # 黒い領域の中心に黄色い点
+                    cv2.circle(
+                        frame,
+                        (black_cx, black_cy),
+                        4,
+                        (0, 255, 255),
+                        -1
+                    )
+                    black_detected = True
+
+                if not black_detected:
+                    relative_x = 0,
+                    relative_y = 0,
 
                 # 白い領域を検出
 

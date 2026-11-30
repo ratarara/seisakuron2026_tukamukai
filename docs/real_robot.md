@@ -13,6 +13,28 @@ RViz の操作やサンプルの中身はシミュレーションと同じです
 groups
 ```
 
+- `crane_x7_ros` に、腕の I ゲインのパッチを当てていること（下の「腕の I ゲインのパッチ」）
+
+### 腕の I ゲインのパッチ
+
+rt-net の `crane_x7_ros`（`crane_x7_control/src/crane_x7_hardware.cpp`）は、腕のモーターを P = 800・I = 0 で動かします。I = 0 だと、腕の重さで目標より 10〜13 mm 下で止まります（2026-11-09 の実機の記録 `docs/tests/2026-11-09_camera_pick.md`。PR #81 で入る）。そこで、腕にだけ I = 100 を入れます。ハンドは、握ったまま積分がたまって熱くなるので I = 0 のままです。
+
+**本パッケージのつかむ高さ（`pick_z` など）は、このパッチを当てた前提の値です。** 当てていない PC では指先が下がり、ピースの本体をつかんだり机に当たったりします。
+
+パッチは [patches/crane_x7_ros_i_gain.patch](patches/crane_x7_ros_i_gain.patch)。`crane_x7_ros` の `jazzy` ブランチ f30e8ff（2026-10-01）に対して作りました。
+
+```bash
+cd ~/ros2_ws/src/crane_x7_ros
+git apply --check ~/ros2_ws/src/seisakuron2026_tukamukai/docs/patches/crane_x7_ros_i_gain.patch  # 当てられるか確かめる
+git apply ~/ros2_ws/src/seisakuron2026_tukamukai/docs/patches/crane_x7_ros_i_gain.patch
+cd ~/ros2_ws
+colcon build --symlink-install --packages-select crane_x7_control
+```
+
+- 当たったかは、実機を起動したときのログに `Position PID gains: arm P=800 I=100 D=0, hand I=0` と出るかで確かめます
+- 外すときは `git apply -R`（同じパッチ）
+- `crane_x7_ros` を `git pull` で更新して `git apply --check` が失敗したら、`crane_x7_hardware.cpp` の `START_I_GAIN` まわりを手で直します
+
 ## 1. ロボットをつなぐ
 
 1. まわりに人や物がないことを確かめる
