@@ -476,6 +476,55 @@ class ColorObjectDetector(Node):
                     0
                 )
 
+               # 黒い領域を検出
+                black_mask = cv2.inRange(
+                    hsv,
+                    np.array([0, 0, 0]),
+                    np.array([179, 255, 58])
+                )
+
+                black_msk = cv2.morphologyEx(
+                    black_mask,
+                    cv2.MORPH_OPEN,
+                    kernel
+                )
+
+                black_contours, _ = cv2.findContours(
+                    black_mask,
+                    cv2.RETR_EXTERNAL,
+                    cv2.CHAIN_APPROX_SIMPLE
+                )
+
+                for black_contour in black_contours:
+
+                    black_area = cv2.contourArea(black_contour)
+
+                    if black_area < 15:
+                        continue
+
+                    bx, by, bw, bh = cv2.boundingRect(black_contour)
+
+                    # 黒い領域を黄色い四角で囲む
+                    cv2.rectangle(
+                        frame,
+                        (bx, by),
+                        (bx + bw, by + bh),
+                        (0, 0, 0),
+                        2
+                    )
+
+                    black_cx = bx + bw // 2
+                    black_cy = by + bh //2
+
+                    # 黒い領域の中心に黄色い点
+                    cv2.circle(
+                        frame,
+                        (black_cx, black_cy),
+                        4,
+                        (0, 255, 255),
+                        -1
+                    )
+
                 # 白い領域を検出
 
                 white_mask = cv2.inRange(
