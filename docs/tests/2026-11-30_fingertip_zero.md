@@ -112,3 +112,16 @@ ros2 launch tukamukai pick_place.launch.py mode:=pick_move pick_x:=0.25 pick_y:=
 - `pick_z` 0.103 m・爪の向き 0° で取っ手をつかめる
 - **つかめていても、指の角度は -0.18° で、閉じきった角度に近い**。空振りの判定（`grasp_check_min_deg`）に指の角度を使うには、空振りのときの角度も測って比べる必要がある
 - ピースを持っているときは、補正が行き過ぎて収まらない（重さで腕がたわむため？）。`comp_max_iter` を増やすか、持っているときの補正の許容（`comp_tol_mm`）を広げるか、`comp_stop_on_fail:=false` にするかを決める
+
+### 置くところまで通った（4 回目）
+
+```bash
+ros2 launch tukamukai pick_place.launch.py mode:=pick_move pick_x:=0.25 pick_y:=0.0 pick_z:=0.103 \
+  place_dx:=0.0 place_dy:=-0.05 comp_max_iter:=4 comp_stop_on_fail:=false step_by_step:=true speed_scale:=0.3
+```
+
+- (0.25, 0.00) でつかみ、右に 5 cm の **(0.25, -0.05) に置けた**。机に近い高さで離れ、置いたあとピースはずれなかった（目で確認）
+- つかんだあとの指の角度は **1.93°**（3 回目は -0.18°）。同じ取っ手でも毎回 2° ほど違う
+- 横への移動の補正は 1 回で収まった（dx +0.5、dy -0.6 mm）
+- 置く（put down）の補正は dx +6.9 → -5.0 → -5.6 → +4.4 → +4.4 mm と行ったり来たりし、4.5 mm 残ったまま続けた（`comp_stop_on_fail:=false`）。モーターの読みでは 4.5 mm ずれているが、見た目ではずれていなかった
+- → ピースを持っているときの補正は、行き過ぎて収まらないことが多い。持っているときは補正の回数を減らすか、許容を広げるのがよさそう
