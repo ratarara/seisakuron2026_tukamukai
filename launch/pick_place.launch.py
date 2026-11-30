@@ -19,7 +19,7 @@ NODE_ARGS = {
         'home | single | corners | rotations | gripper | gripper_sweep | gripper_cycle | '
         'hand_down | lower | lift_place | pick_move | fingertip_zero | fill_4x4',
     ),
-    'speed_scale': ('1.0', float, 'speed scale 0.0-1.0 (use 0.1-0.3 on the real robot)'),
+    'speed_scale': ('0.3', float, 'speed scale 0.0-1.0 (0.3 on the real robot; 1.0 only on Mock)'),
     'step_by_step': ('false', bool, 'true: confirm each motion with Enter (opens xterm)'),
     'origin_x': ('0.19', float, 'robot x [m] of the center of cell (row 0, col 0)'),
     'origin_y': ('-0.07', float, 'robot y [m] of the center of cell (row 0, col 0)'),
@@ -32,7 +32,7 @@ NODE_ARGS = {
     'place_z': ('0.13', float, 'hand height [m] when placing'),
     'pick_x': ('0.25', float, 'single / pick_move mode: hand x [m] when picking'),
     'pick_y': ('0.0', float, 'single / pick_move mode: hand y [m] when picking'),
-    'pick_z': ('0.105', float, 'single / pick_move mode: hand height [m] when picking'),
+    'pick_z': ('0.109', float, 'single / pick_move mode: hand height [m] when picking'),
     'pick_yaw': ('-90.0', float, 'single / pick_move mode: hand yaw [deg] when picking'),
     'lift_z': ('0.3', float, 'hand height [m] when moving above the pieces'),
     'gripper_open_deg': ('20.0', float, 'gripper angle [deg] when open (0 = closed)'),
@@ -60,7 +60,9 @@ NODE_ARGS = {
     'piece_kind': ('L', str, 'pick_move mode: piece kind (I O T S Z J L)'),
     'pick_piece_deg': ('0.0', float, 'pick_move mode: piece yaw [deg] when picking (CCW)'),
     'place_piece_deg': ('0.0', float, 'pick_move mode: piece yaw [deg] when placing (CCW)'),
-    'hand_offset_deg': ('-90.0', float, 'hand yaw - piece yaw [deg]'),
+    'hand_offset_deg': (
+        '0.0', float, 'hand yaw - piece yaw [deg] (0: fingers across the handle thickness)',
+    ),
     'case_x': ('0.22', float, 'fill_4x4 mode: x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', float, 'fill_4x4 mode: y [m] of the case corner'),
     'case_yaw_deg': ('0.0', float, 'fill_4x4 mode: case yaw [deg]'),
@@ -76,7 +78,7 @@ NODE_ARGS = {
     ),
     'tf_wait_sec': ('5.0', float, 'fill_4x4 mode (tf): wait this long [s] for all pieces'),
     'tf_max_age_sec': ('5.0', float, 'fill_4x4 mode (tf): ignore tf older than this [s]'),
-    'observe_x': ('0.29', float, 'fill_4x4 (camera): hand x [m] to look at the pieces'),
+    'observe_x': ('0.24', float, 'fill_4x4 (camera): hand x [m] to look at the pieces'),
     'observe_y': ('0.17', float, 'fill_4x4 (camera): hand y [m] to look at the pieces'),
     'observe_z': ('0.30', float, 'fill_4x4 (camera): hand height [m] to look at the pieces'),
     'observe_yaw': ('-90.0', float, 'fill_4x4 (camera): hand yaw [deg] to look at the pieces'),
@@ -92,15 +94,34 @@ NODE_ARGS = {
     'observe_wait_sec': ('5.0', float, 'fill_4x4 (camera): wait this long [s] for the piece'),
     'case_margin': ('0.01', float, 'fill_4x4 (camera): pieces this close [m] to the case are '
                     'treated as already placed'),
+    'refine_max_iter': (
+        '2', int, 'fill_4x4 (camera): look again from above the piece this many times '
+        'before grasping (0 = off)',
+    ),
+    'refine_max_shift': (
+        '0.03', float, 'fill_4x4 (camera): ignore pieces farther than this [m] when looking again',
+    ),
+    'refine_done_mm': (
+        '2.0', float, 'fill_4x4 (camera): stop looking again when the shift is below this [mm]',
+    ),
+    'grasp_check_min_deg': (
+        '0.0', float, 'stop if the finger angle after grasping is below this [deg] '
+        '(empty hand). 0 = only print the angle',
+    ),
     'fill_lift_dz': ('0.08', float, 'fill_4x4 mode: how high to lift [m]'),
     'fill_place_open_deg': ('5.0', float, 'fill_4x4 mode: finger angle [deg] when releasing'),
-    'fill_release_dz': ('0.003', float, 'fill_4x4 mode: release this much [m] above pick_z'),
+    'fill_release_dz': ('0.007', float, 'fill_4x4 mode: release this much [m] above pick_z'),
     'comp_enabled': ('true', bool, 'pick_move mode: correct the position error (false = off)'),
     'comp_tol_mm': ('1.0', float, 'pick_move mode: do not correct errors smaller than this [mm]'),
     'comp_max_iter': ('2', int, 'pick_move mode: max number of correction moves'),
     'comp_max_mm': ('15.0', float, 'pick_move mode: max total correction [mm] (safety)'),
     'comp_use_z': ('false', bool, 'pick_move mode: also correct the height'),
     'comp_fake_error_mm': ('0.0', float, 'test on Mock only: pretend a y error [mm]'),
+    'grasp_tilt_front_deg': (
+        '-1.5', float,
+        'pick_move / fill_4x4: target hand tilt [deg] when going down to grasp '
+        '(+ = fingertip to the front)',
+    ),
     'comp_use_tilt': ('true', bool, 'pick_move / fill_4x4: also correct the hand tilt'),
     'comp_tol_tilt_deg': ('0.5', float, 'do not correct tilts smaller than this [deg]'),
     'comp_max_tilt_deg': ('6.0', float, 'max total tilt correction [deg] (safety)'),
