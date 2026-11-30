@@ -94,6 +94,13 @@ TEST(Solver, Solve8x8Mixed)
   expect_valid(8, 8, pieces, {}, tukamukai::solve(8, 8, pieces));
 }
 
+TEST(Solver, Solve8x8FinalPieces)
+{
+  // 最終発表で使う 16 個（2026-11-30 決定、hardware/dimensions.md）
+  const PieceCounts pieces{{'I', 2}, {'O', 3}, {'T', 2}, {'S', 2}, {'Z', 2}, {'J', 3}, {'L', 2}};
+  expect_valid(8, 8, pieces, {}, tukamukai::solve(8, 8, pieces));
+}
+
 TEST(Solver, SolveWithFilledCells)
 {
   std::set<Cell> filled;  // 上 2 行は最初から埋まっている
