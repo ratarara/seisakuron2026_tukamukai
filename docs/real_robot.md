@@ -13,6 +13,28 @@ RViz の操作やサンプルの中身はシミュレーションと同じです
 groups
 ```
 
+- `crane_x7_ros` に、腕の I ゲインのパッチを当てていること（下の「腕の I ゲインのパッチ」）
+
+### 腕の I ゲインのパッチ
+
+rt-net の `crane_x7_ros`（`crane_x7_control/src/crane_x7_hardware.cpp`）は、腕のモーターを P = 800・I = 0 で動かします。I = 0 だと、腕の重さで目標より 10〜13 mm 下で止まります（2026-11-09 の実機の記録 `docs/tests/2026-11-09_camera_pick.md`。PR #81 で入る）。そこで、腕にだけ I = 100 を入れます。ハンドは、握ったまま積分がたまって熱くなるので I = 0 のままです。
+
+**本パッケージのつかむ高さ（`pick_z` など）は、このパッチを当てた前提の値です。** 当てていない PC では指先が下がり、ピースの本体をつかんだり机に当たったりします。
+
+パッチは [patches/crane_x7_ros_i_gain.patch](patches/crane_x7_ros_i_gain.patch)。`crane_x7_ros` の `jazzy` ブランチ f30e8ff（2026-10-01）に対して作りました。
+
+```bash
+cd ~/ros2_ws/src/crane_x7_ros
+git apply --check ~/ros2_ws/src/seisakuron2026_tukamukai/docs/patches/crane_x7_ros_i_gain.patch  # 当てられるか確かめる
+git apply ~/ros2_ws/src/seisakuron2026_tukamukai/docs/patches/crane_x7_ros_i_gain.patch
+cd ~/ros2_ws
+colcon build --symlink-install --packages-select crane_x7_control
+```
+
+- 当たったかは、実機を起動したときのログに `Position PID gains: arm P=800 I=100 D=0, hand I=0` と出るかで確かめます
+- 外すときは `git apply -R`（同じパッチ）
+- `crane_x7_ros` を `git pull` で更新して `git apply --check` が失敗したら、`crane_x7_hardware.cpp` の `START_I_GAIN` まわりを手で直します
+
 ## 1. ロボットをつなぐ
 
 1. まわりに人や物がないことを確かめる
@@ -93,7 +115,7 @@ ros2 launch crane_x7_examples example.launch.py example:=gripper_control
 > [!WARNING]
 > `pose_groupstate` と `pick_and_place` は **最大の速さ** で動きます。腕の届く範囲に何も置かず、すぐ電源を切れるようにしておいてください。
 
-`pick_and_place` は、ロボットの土台の中心から見て次の位置を使います（X が前、Y が左）。最初は **物を置かずに** 動きだけ確かめると安心です。
+`pick_and_place` は、土台の右下の頂点（上から見て、ロボットの後ろ・右の角）から見て次の位置を使います（X が前、Y が左）。最初は **物を置かずに** 動きだけ確かめると安心です。
 
 | | X | Y | 場所 |
 |---|---|---|---|
@@ -116,7 +138,7 @@ ros2 launch tukamukai pick_place.launch.py mode:=fill_4x4 step_by_step:=true spe
 
 ![fill_4x4 の配置](fill_4x4_layout.png)
 
-**ピースの置き方**：X は土台の後ろの端から、Y は土台の左右の真ん中から測って、**取っ手の中心** を次の位置に合わせます（X が前、Y が左）。
+**ピースの置き方**：X も Y も 土台の右下の頂点（上から見て、ロボットの後ろ・右の角）から測って、**取っ手の中心** を次の位置に合わせます（X が前、Y が左）。
 
 | 順番 | ピース | 置き場 X | 置き場 Y | ケースに置く位置 X, Y | 置く向き |
 |---|---|---|---|---|---|
@@ -139,8 +161,10 @@ I:  I I I I     S:  . S S     L:  L L L
 | `case_x` `case_y` `case_yaw_deg` | 0.22, -0.04, 0 | ケースの角の位置と向き |
 | `tray_x` `tray_y` `tray_dx` `tray_dy` | 0.20, 0.12, 0.08, 0.09 | 置き場の先頭の位置と間隔 |
 | `tray_piece_deg` | 0 | 置き場のピースの向き |
-| `pick_z` | 0.105 | つかむ高さ（手首の付け根）[m] |
-| `fill_release_dz` | 0.003 | つかむ高さよりこれだけ上で離す [m] |
+| `pick_z` | 0.109 | つかむ高さ（手首の付け根）[m]。11/9 は 0.119 で指が取っ手に届かず 0.089 にしたが、11/16 の実機で 0.089 は指先が机に当たったので 2 cm 上げた。0.109 は実機で未確認 |
+| `fill_release_dz` | 0.007 | つかむ高さよりこれだけ上で離す [m] |
+| `grasp_tilt_front_deg` | -1.5 | つかむために下ろすときの手の傾きの目標 [deg]。指先が前へ傾くと正（#80） |
+| `grasp_check_min_deg` | 0.0 | 握ったあと、指の角度がこれより小さければ空振りとみなして止める [deg]。0 なら角度を表示するだけ。表示された角度（取っ手あり・なし）を見て決める |
 | `fill_place_open_deg` | 5 | 離すときの指の角度。20° だととなりの取っ手に当たる計算 |
 | `fill_lift_dz` | 0.08 | 持ち上げる高さ [m] |
 
@@ -235,6 +259,8 @@ ros2 launch tukamukai demo_4x4.launch.py
 | A：置き場 | x 0.29・y 0.17・高さ 0.30 m | 前 0.14〜0.35 m × 左 0.00〜0.28 m |
 | B：ケース | x 0.31・y 0.02・高さ 0.30 m | 前 0.16〜0.37 m × 左 -0.15〜0.13 m |
 
+**置く位置は、`demo_4x4.launch.py` を起動したときに表示されます**（「この位置に置いてください」）。ケースはマス (0, 0) の外側の角を (0.22, -0.04)、ピースの取っ手の中心を I (0.21, 0.11)・S (0.29, 0.11)・L (0.21, 0.20)・L (0.29, 0.20)（ロボットの座標 [m]）。定規で置くときの目安も表示されます。認識画像のラベル「-> (x, y)」で確かめてから動かします（2026-11-16）。
+
 **ピースは置き場（前 0.17〜0.31 m × 左 0.09〜0.23 m）に詰めて置きます。** 画像の端に触れたピースは認識しません。
 
 | 引数 | 初期値 | 内容 |
@@ -242,9 +268,12 @@ ros2 launch tukamukai demo_4x4.launch.py
 | `step_by_step` | false | true にすると 1 動作ずつ Enter で確かめる（xterm が開く） |
 | `speed_scale` | 0.3 | 速さ |
 | `view` | true | 確認用の画像を出す |
-| `observe_x` `observe_y` `observe_z` | 0.29, 0.17, 0.30 | 撮影姿勢 A のハンドの位置 [m] |
+| `observe_x` `observe_y` `observe_z` | 0.24, 0.17, 0.30 | 撮影姿勢 A のハンドの位置 [m]。2026-11-16 に x を 0.29 → 0.24 に変えた（届く範囲を写すため） |
 | `show_x` `show_y` `show_z` `show_at_end` | 0.31, 0.02, 0.30, true | 撮影姿勢 B と、最後に B へ動くか |
 | `observe_wait_sec` | 5.0 | 撮影姿勢 A で、次のピースが見つかるまで待つ時間 [s] |
+| `refine_max_iter` | 2 | つかむ前に、ピースの真上（持ち上げる高さ）で撮り直して位置と向きを直す回数。0 で撮り直さない |
+| `grasp_check_min_deg` | 0.0 | 握ったあと、指の角度がこれより小さければ空振りとみなして止める [deg]。0 なら角度を表示するだけ |
+| `pick_z` | 0.109 | つかむ高さ（手首の付け根）[m] |
 | `plane_z` | 0.005 | ピースの上面の高さ [m] |
 | `case_x` `case_y` `case_yaw_deg` | 0.22, -0.04, 0 | ケースの角の位置と向き |
 
