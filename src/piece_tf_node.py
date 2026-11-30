@@ -315,6 +315,20 @@ class PieceTfNode(Node):
                  f'pitch {r["pitch"] * 1000:.1f}mm')
         cv2.putText(bgr, label, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
         cv2.putText(bgr, label, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 1)
+        # ケースのマスの間隔（case_cell_m）は決まっているので、測った間隔との比から、
+        # カメラの円の面からの高さを逆算できる（真下に近い向きで見ているとき）。
+        # tf の高さとの差が大きければ、カメラの位置（腕のたわみ・取り付け位置）がずれている
+        height_tf = camera[0][2] - self.case_mark_z
+        height_case = height_tf * self.case_cell / r['pitch']
+        check = (f'camera height: tf {height_tf * 1000:.0f}mm, from case dots '
+                 f'{height_case * 1000:.0f}mm (diff {(height_tf - height_case) * 1000:+.0f}mm)')
+        cv2.putText(bgr, check, (10, 72), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
+        cv2.putText(bgr, check, (10, 72), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 1)
+        if still:
+            self.get_logger().info(
+                f'[case] corner ({corner[0]:.3f}, {corner[1]:.3f}) yaw '
+                f'{math.degrees(yaw):.1f} deg, pitch {r["pitch"] * 1000:.1f} mm, {check}',
+                throttle_duration_sec=5.0)
         if still:
             self.send_tf(stamp, 'tukamukai_case', [corner[0], corner[1]], yaw, z=0.0)
 
