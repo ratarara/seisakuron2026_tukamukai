@@ -53,7 +53,14 @@ NODE_ARGS = {
     'lower_min_z': ('0.09', float, 'lower mode: lowest hand height [m] (fingertip: ~6 mm up)'),
     'lower_speed': ('0.01', float, 'lower mode: going-down speed [m/s]'),
     'lift_dz': ('0.05', float, 'lift_place / pick_move mode: how high to lift [m]'),
-    'lift_speed': ('0.02', float, 'lift_place / pick_move mode: lifting speed [m/s]'),
+    'lift_speed': (
+        '0.02', float, 'lift_place mode: lifting speed. pick_move / fill_4x4: straight-line speed '
+        'near the piece (go down, put down) [m/s]',
+    ),
+    'carry_speed': (
+        '0.0', float, 'pick_move / fill_4x4: straight-line speed away from the piece (lift, '
+        'move sideways, move away) [m/s]. 0 = same as lift_speed',
+    ),
     'place_dx': ('0.0', float, 'pick_move mode: move forward by [m] before placing'),
     'place_dy': ('0.15', float, 'pick_move mode: move left by [m] before placing'),
     'pick_grasp_deg': ('-2.0', float, 'pick_move mode: gripper angle [deg] to grasp'),

@@ -53,6 +53,11 @@ FILL_ARGS = {
         'true', 'pick_move / fill_4x4: stop if compensation fails or exceeds a limit',
     ),
     'pick_z': ('0.109', 'hand height [m] when grasping'),
+    'lift_speed': ('0.02', 'straight-line speed near the piece (go down, put down) [m/s]'),
+    'carry_speed': (
+        '0.0', 'straight-line speed away from the piece (lift, move sideways, move away) '
+        '[m/s]. 0 = same as lift_speed',
+    ),
     'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),
