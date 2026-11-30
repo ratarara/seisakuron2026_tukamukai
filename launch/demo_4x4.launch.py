@@ -36,7 +36,7 @@ RECOGNIZER_ARGS = {
 FILL_ARGS = {
     'step_by_step': ('false', 'true: confirm each motion with Enter (opens xterm)'),
     'speed_scale': ('0.3', 'speed scale 0.0-1.0'),
-    'observe_x': ('0.24', 'hand x [m] to look at the pieces (pose A)'),
+    'observe_x': ('0.30', 'hand x [m] to look at the pieces (pose A)'),
     'observe_y': ('0.17', 'hand y [m] to look at the pieces (pose A)'),
     'observe_z': ('0.30', 'hand height [m] to look at the pieces (pose A)'),
     'show_x': ('0.31', 'hand x [m] to show the case at the end (pose B)'),
@@ -52,7 +52,7 @@ FILL_ARGS = {
     'comp_stop_on_fail': (
         'true', 'pick_move / fill_4x4: stop if compensation fails or exceeds a limit',
     ),
-    'pick_z': ('0.109', 'hand height [m] when grasping'),
+    'pick_z': ('0.103', 'hand height [m] when grasping'),
     'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),
