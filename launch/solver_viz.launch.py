@@ -40,7 +40,7 @@ PRESETS = {
     },
     # 最終の 8×8。ピースは solver_demo と同じ16個（T は偶数）。ケースはロボットの正面 15〜31cm
     '8x8': {
-        'rows': 8, 'cols': 8, 'pieces': 'I:2,O:2,T:4,S:2,Z:2,J:2,L:2',
+        'rows': 8, 'cols': 8, 'pieces': 'I:2,O:3,T:2,S:2,Z:2,J:3,L:2',
         'case_x': 0.15, 'case_y': -0.08,
         'tray_columns': 6,
         'step_time': 1.2,

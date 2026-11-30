@@ -93,7 +93,7 @@ RealSense を使うサンプル（`aruco_detection`・`color_detection`・`point
 # 中間発表の 4×4（I・S・L・L）
 ros2 launch tukamukai solver_viz.launch.py
 
-# 最終の 8×8（決まった16ピース：I・O・S・Z・J・L が2個ずつ、T が4個）
+# 最終の 8×8（決まった16ピース：O・J が3個ずつ、I・T・S・Z・L が2個ずつ）
 ros2 launch tukamukai solver_viz.launch.py preset:=8x8
 ```
 
