@@ -58,6 +58,7 @@ ament_target_dependencies(pick_place_node
   geometry_msgs
   moveit_ros_planning_interface
   rclcpp
+  std_msgs
   tf2_geometry_msgs
   tf2_ros
 )
@@ -71,7 +72,7 @@ install(TARGETS solver_demo solver_viz pick_place_node
 install(DIRECTORY include/
   DESTINATION include)
 # Python のノード（ros2 run tukamukai piece_tf_node.py）
-install(PROGRAMS src/piece_tf_node.py
+install(PROGRAMS src/piece_tf_node.py src/demo_view.py src/demo_board.py
   DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config
   DESTINATION share/${PROJECT_NAME})
@@ -107,6 +108,10 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_piece_angle test/test_piece_angle.cpp)
   target_link_libraries(test_piece_angle tukamukai_angle)
+
+  # Python の処理（デモの画面、src/demo_board.py）
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_demo_board test/test_demo_board.py)
 endif()
 
 ament_package()
