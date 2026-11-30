@@ -21,7 +21,7 @@ find_package(tf2_ros REQUIRED)
 find_package(visualization_msgs REQUIRED)
 
 # ソルバー（ROS に依存しないライブラリ）
-add_library(tukamukai_solver src/solver.cpp)
+add_library(tukamukai_solver src/solver.cpp src/place_order.cpp)
 target_include_directories(tukamukai_solver PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -107,6 +107,9 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_piece_angle test/test_piece_angle.cpp)
   target_link_libraries(test_piece_angle tukamukai_angle)
+
+  ament_add_gtest(test_place_order test/test_place_order.cpp)
+  target_link_libraries(test_place_order tukamukai_solver)
 endif()
 
 ament_package()

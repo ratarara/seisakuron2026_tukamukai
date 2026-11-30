@@ -56,6 +56,7 @@ FILL_ARGS = {
     'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),
+    'place_order': ('walls_first', 'walls_first = from a corner, solver = solver order'),
 }
 
 # 置き方の表示だけに使う
