@@ -66,6 +66,11 @@ NODE_ARGS = {
     'case_x': ('0.22', float, 'fill_4x4 mode: x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', float, 'fill_4x4 mode: y [m] of the case corner'),
     'case_yaw_deg': ('0.0', float, 'fill_4x4 mode: case yaw [deg]'),
+    'case_source': (
+        'fixed', str, 'fill_4x4 (camera): fixed = case_x / case_y / case_yaw_deg, '
+        'camera = look at the black dots of the case from the show pose first '
+        '(tf tukamukai_case from piece_tf_node.py)',
+    ),
     'tray_x': ('0.20', float, 'fill_4x4 mode: x [m] of the first waiting piece (handle)'),
     'tray_y': ('0.12', float, 'fill_4x4 mode: y [m] of the first waiting piece (handle)'),
     'tray_dx': ('0.08', float, 'fill_4x4 mode: spacing [m] of the waiting pieces along x'),

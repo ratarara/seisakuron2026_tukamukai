@@ -30,6 +30,8 @@ from launch_ros.parameter_descriptions import ParameterValue
 RECOGNIZER_ARGS = {
     'image_topic': ('/camera/color/image_raw', 'color image topic'),
     'plane_z': ('0.005', 'height [m] of the top of the pieces (from base_link)'),
+    'case_cells': ('4', 'cells per side of the case (4 or 8)'),
+    'case_mark_z': ('0.003', 'height [m] of the black dots in the case (from base_link)'),
 }
 
 # fill_4x4 に渡すもの
@@ -56,6 +58,9 @@ FILL_ARGS = {
     'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),
+    'case_source': (
+        'fixed', 'fixed = case_x / case_y, camera = find the black dots of the case first',
+    ),
 }
 
 # 置き方の表示だけに使う
@@ -96,6 +101,12 @@ def layout_message(context):
         f'ケース：マス (0, 0) の外側の角を ({cx:.3f}, {cy:.3f})。'
         f'マスは x {cx:.3f}〜{cx + size:.3f}、y {cy:.3f}〜{cy + size:.3f}',
         f'        定規なら {ruler(cx, cy)}',
+    ]
+    if LaunchConfiguration('case_source').perform(context) == 'camera':
+        lines.append(
+            '        （case_source:=camera：始めに撮影姿勢 B でケースの黒い円を見て、'
+            'その位置に置く。上の位置は目安。ケースは空にしておく）')
+    lines += [
         'ピース（取っ手の中心、向きは自由）：',
     ]
     for name, x, y in PIECE_SPOTS:
@@ -126,6 +137,10 @@ def generate_launch_description():
         parameters=[{
             'image_topic': LaunchConfiguration('image_topic'),
             'plane_z': ParameterValue(LaunchConfiguration('plane_z'), value_type=float),
+            'case_cells': ParameterValue(LaunchConfiguration('case_cells'), value_type=int),
+            'case_mark_z': ParameterValue(LaunchConfiguration('case_mark_z'), value_type=float),
+            'case_yaw_deg': ParameterValue(
+                LaunchConfiguration('case_yaw_deg'), value_type=float),
         }],
     )
 

@@ -12,10 +12,14 @@
 #   tf2 でカメラのフレームから base_link に直す（demo.launch.py use_d435:=true が必要）
 # - アームが動いている間の画像では tf を出さない（カメラの位置の変化で判定）
 # - 確認用に、見つけたピースと角度を描いた画像を ~/image に出す
+# - ケース：マスに 1 マスおきに塗った黒い円の並びから、ケースの位置と向きを求めて
+#   tf tukamukai_case（マス (0, 0) の外側の角、x が行・y が列の向き）として出す（case_dots.py）。
+#   ピースを置くと円が隠れるので、ケースが空のうちに見る
 
 from collections import deque
 import math
 
+from case_dots import find_dark_dots, fit_dot_grid
 import cv2
 from cv_bridge import CvBridge
 from geometry_msgs.msg import TransformStamped
@@ -145,6 +149,13 @@ class PieceTfNode(Node):
         self.still_m = self.declare_parameter('still_tolerance_m', 0.002).value
         self.still_deg = self.declare_parameter('still_tolerance_deg', 1.0).value
         self.show_window = self.declare_parameter('show_window', False).value
+        # ケース（黒い円の模様）を探すか。マスの数（4×4 なら 4）、1 マスの大きさ [m]、
+        # 円の面の高さ [m]（base_link から。すり鉢の底）、ケースの向きの目安 [deg]
+        self.case_detect = self.declare_parameter('case_detect', True).value
+        self.case_cells = self.declare_parameter('case_cells', 4).value
+        self.case_cell = self.declare_parameter('case_cell_m', 0.020).value
+        self.case_mark_z = self.declare_parameter('case_mark_z', 0.003).value
+        self.case_yaw_ref = math.radians(self.declare_parameter('case_yaw_deg', 0.0).value)
 
         self.bridge = CvBridge()
         self.K = None
@@ -244,6 +255,8 @@ class PieceTfNode(Node):
                     if still:
                         self.send_tf(msg.header.stamp, name, pos, robot_yaw)
             self.draw(bgr, kind, yaw, cx, cy, cell_px, contour, label)
+        if camera is not None and self.case_detect:
+            self.detect_case(bgr, camera, still, msg.header.stamp)
         if status:
             cv2.putText(bgr, status, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
         out = self.bridge.cv2_to_imgmsg(bgr, encoding='bgr8')
@@ -267,31 +280,84 @@ class PieceTfNode(Node):
         turned = math.degrees(2 * math.acos(min(1.0, dot)))
         return moved <= self.still_m and turned <= self.still_deg
 
-    def to_robot(self, camera, cx, cy, image_yaw):
-        """画像上の点と向きを、base_link での位置と yaw にする（ピースの上面との交点）."""
+    def detect_case(self, bgr, camera, still, stamp):
+        """黒い円を机の上に投影し、n×n・1 マスおきの模様に重ねてケースの位置を求める."""
+        dots = find_dark_dots(bgr)
+        table = []
+        pixels = []
+        for px, py in dots:
+            pos = self.project(camera, px, py, self.case_mark_z)
+            if pos is not None:
+                table.append(pos[:2])
+                pixels.append((px, py))
+        r = fit_dot_grid(table, self.case_cells, self.case_cell, self.case_yaw_ref)
+        if r is None:
+            if len(table) > 0:
+                cv2.putText(bgr, f'case: {len(table)} dots, no {self.case_cells}x'
+                            f'{self.case_cells} pattern', (10, 50),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2)
+            return
+        corner, yaw = r['corner'], r['yaw']
+        for k, (px, py) in enumerate(pixels):
+            color = (0, 255, 0) if k in r['inliers'] else (0, 0, 255)
+            cv2.circle(bgr, (int(px), int(py)), 4, color, 2)
+        # マスの格子を画像に描く（机の上の点を画像に戻す）
+        n, c = self.case_cells, self.case_cell
+        rot = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]])
+        for i in range(n + 1):
+            for a, b in (((i, 0), (i, n)), ((0, i), (n, i))):
+                pa = self.to_pixel(camera, corner + rot @ (np.array(a) * c), self.case_mark_z)
+                pb = self.to_pixel(camera, corner + rot @ (np.array(b) * c), self.case_mark_z)
+                if pa is not None and pb is not None:
+                    cv2.line(bgr, pa, pb, (255, 0, 255), 1)
+        label = (f'case ({corner[0]:.3f}, {corner[1]:.3f}) {math.degrees(yaw):.1f}deg '
+                 f'dots {r["used"]}/{r["expected"]} rms {r["rms"] * 1000:.1f}mm')
+        cv2.putText(bgr, label, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
+        cv2.putText(bgr, label, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 1)
+        if still:
+            self.send_tf(stamp, 'tukamukai_case', [corner[0], corner[1]], yaw, z=0.0)
+
+    def project(self, camera, px, py, z):
+        """画像上の点 [px] を通る視線と、高さ z [m] の水平面との交点（base_link）."""
         origin, q = camera
         k = self.K
-        ray = np.array([(cx - k[0, 2]) / k[0, 0], (cy - k[1, 2]) / k[1, 1], 1.0])
+        ray = np.array([(px - k[0, 2]) / k[0, 0], (py - k[1, 2]) / k[1, 1], 1.0])
         d = quat_rotate(q, ray)
         if abs(d[2]) < 1e-6:
+            return None
+        s = (z - origin[2]) / d[2]
+        return origin + s * d if s > 0 else None
+
+    def to_pixel(self, camera, xy, z):
+        """base_link の点 (x, y, z) が写る画像上の位置 [px]。カメラの後ろなら None."""
+        origin, q = camera
+        inv = (-q[0], -q[1], -q[2], q[3])
+        v = quat_rotate(inv, np.array([xy[0], xy[1], z]) - origin)
+        if v[2] <= 1e-6:
+            return None
+        k = self.K
+        return (int(round(k[0, 0] * v[0] / v[2] + k[0, 2])),
+                int(round(k[1, 1] * v[1] / v[2] + k[1, 2])))
+
+    def to_robot(self, camera, cx, cy, image_yaw):
+        """画像上の点と向きを、base_link での位置と yaw にする（ピースの上面との交点）."""
+        q = camera[1]
+        pos = self.project(camera, cx, cy, self.plane_z)
+        if pos is None:
             return None, None
-        s = (self.plane_z - origin[2]) / d[2]
-        if s <= 0:
-            return None, None
-        pos = origin + s * d
         # 画像の下向き（光軸のフレームの y 軸）が base_link で向いている角度 ＋ 画像上の向き
         down = quat_rotate(q, [0.0, 1.0, 0.0])
         robot_yaw = math.remainder(math.atan2(down[1], down[0]) + image_yaw, 2 * math.pi)
         return pos, robot_yaw
 
-    def send_tf(self, stamp, name, pos, yaw):
+    def send_tf(self, stamp, name, pos, yaw, z=None):
         t = TransformStamped()
         t.header.stamp = stamp
         t.header.frame_id = self.base_frame
         t.child_frame_id = name
         t.transform.translation.x = float(pos[0])
         t.transform.translation.y = float(pos[1])
-        t.transform.translation.z = float(self.plane_z)
+        t.transform.translation.z = float(self.plane_z if z is None else z)
         t.transform.rotation.z = math.sin(yaw / 2)
         t.transform.rotation.w = math.cos(yaw / 2)
         self.tf_broadcaster.sendTransform(t)
