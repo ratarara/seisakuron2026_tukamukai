@@ -167,6 +167,47 @@ public:
     return aborted_;
   }
 
+  // つかむ直前の高さを 1 mm 単位で調整する
+  bool adjust_pick_z(double & pick_z, const double lower_min_z, const rclcpp::Logger & logger)
+  {
+    if (!step_by_step_) {return true;}
+    while (true) {
+      ++step_count_;
+      std::printf(
+        "\n[STEP %d] go down (pick_z=%.3f [m])"
+        "\n  + = 1 mm up / - = 1 mm down / Enter = run / q + Enter = abort > ",
+        step_count_, pick_z);
+      std::fflush(stdout);
+      std::string line;
+      if (!std::getline(std::cin, line) || line == "q" || line == "Q") {
+        aborted_ = true;
+        std::cout << "Aborted. No further motion will be executed." << std::endl;
+        return false;
+      }
+      if (line.empty()) {
+        skip_next_confirm_ = true;
+        return true;
+      }
+      if (line == "+") {
+        const double old_z = pick_z;
+        pick_z += 0.001;
+        RCLCPP_INFO(logger, "pick_z %.3f -> %.3f [m]", old_z, pick_z);
+        continue;
+      }
+      if (line == "-") {
+        if (pick_z - 0.001 < lower_min_z) {
+          RCLCPP_WARN(logger, "pick_z %.3f [m] is below lower_min_z %.3f [m]; adjustment rejected",
+            pick_z - 0.001, lower_min_z);
+          continue;
+        }
+        const double old_z = pick_z;
+        pick_z -= 0.001;
+        RCLCPP_INFO(logger, "pick_z %.3f -> %.3f [m]", old_z, pick_z);
+        continue;
+      }
+    }
+  }
+
   // 速度・加速度の倍率を設定する（0.0 ~ 1.0）。実機では小さい値から始める
   void set_speed_scale(const double scale)
   {
@@ -792,6 +833,10 @@ private:
   {
     if (aborted_) {return false;}
     if (!step_by_step_) {return true;}
+    if (skip_next_confirm_) {
+      skip_next_confirm_ = false;
+      return true;
+    }
 
     ++step_count_;
     std::cout << "\n[STEP " << step_count_ << "] " << description
@@ -816,6 +861,7 @@ private:
   double elbow_max_ = 0.0;
   bool step_by_step_ = false;
   bool aborted_ = false;
+  bool skip_next_confirm_ = false;
   int step_count_ = 0;
 };
 
@@ -1026,6 +1072,7 @@ struct PieceMove
 struct MotionConfig
 {
   double pick_z;           // つかむ高さ（手首の付け根）[m]
+  double lower_min_z;      // step_by_step で下げられる高さの下限 [m]
   double release_dz;       // 置くとき、つかむ高さよりこれだけ上で離す [m]
   double dz;               // 持ち上げる高さ [m]
   double speed;            // 上下・横の移動の速さ [m/s]
@@ -1065,12 +1112,12 @@ bool choose_yaw_for(
 // ずれがたまる）。comp.enabled なら、腕が手前で止まるぶんを補正する（correct_position）
 bool pick_and_place_piece(
   PickAndPlace & robot, const rclcpp::Logger & logger, const PieceMove & m,
-  const MotionConfig & c, const tukamukai::GraspYaw & yaw)
+  MotionConfig & c, const tukamukai::GraspYaw & yaw)
 {
-  const HandPose pick{m.pick_x, m.pick_y, c.pick_z, -180.0, 0.0, yaw.pick_hand};
+  HandPose pick{m.pick_x, m.pick_y, c.pick_z, -180.0, 0.0, yaw.pick_hand};
   HandPose above = pick;
   above.z += c.dz;
-  const HandPose place{
+  HandPose place{
     m.place_x, m.place_y, c.pick_z + c.release_dz, -180.0, 0.0, yaw.place_hand};
   HandPose place_above = place;
   place_above.z = above.z;
@@ -1111,6 +1158,14 @@ bool pick_and_place_piece(
   // つかむために下ろすときだけ、手を grasp_tilt_front_deg だけ傾けた向きを目標にする
   // （base_link の y 軸まわりに +θ 回すと、指先は後ろへ θ 傾く）
   const auto compensated_tilted = [&](const HandPose & to, Offset & offset, const char * what) {
+      if (std::string(what) == "go down") {
+        if (!robot.adjust_pick_z(c.pick_z, c.lower_min_z, logger)) {return false;}
+        pick.z = c.pick_z;
+        above.z = c.pick_z + c.dz;
+        place.z = c.pick_z + c.release_dz;
+        place_above.z = above.z;
+        place_above_before_turn.z = above.z;
+      }
       geometry_msgs::msg::Pose target = to_pose(to);
       target.orientation = tilt_orientation(
         target.orientation, 0.0, angles::from_degrees(-c.grasp_tilt_front_deg));
@@ -1178,7 +1233,7 @@ bool pick_and_place_piece(
 // テスト7：1 個のピースをつかんで、(dx, dy) [m] だけ横に運んで置く
 bool run_pick_move(
   PickAndPlace & robot, const rclcpp::Logger & logger, const PieceMove & m,
-  const MotionConfig & c)
+  MotionConfig & c)
 {
   tukamukai::GraspYaw yaw{};
   return choose_yaw_for(robot, logger, m, c, yaw) &&
@@ -1283,7 +1338,7 @@ std::optional<std::vector<PickSpot>> tf_spots(
 bool run_fill_4x4(
   PickAndPlace & robot, const rclcpp::Logger & logger, const tukamukai::CaseFrame & frame,
   const std::vector<tukamukai::Placement> & solution, const std::vector<PickSpot> & spots,
-  const bool require_turn, const MotionConfig & c)
+  const bool require_turn, MotionConfig & c)
 {
   RCLCPP_INFO(logger, "[fill] solution:\n%s", tukamukai::render(4, 4, solution).c_str());
 
@@ -1433,7 +1488,7 @@ bool run_fill_4x4_observe(
   PickAndPlace & robot, const rclcpp::Logger & logger, const rclcpp::Node::SharedPtr & node,
   const tf2_ros::Buffer & buffer, const tukamukai::CaseFrame & frame,
   const std::vector<tukamukai::Placement> & solution, const ObserveConfig & o,
-  const MotionConfig & c)
+  MotionConfig & c)
 {
   RCLCPP_INFO(logger, "[fill] solution:\n%s", tukamukai::render(4, 4, solution).c_str());
   for (size_t i = 0; i < solution.size(); ++i) {
@@ -1808,8 +1863,9 @@ int main(int argc, char ** argv)
   const bool is_hand_down = (mode == "hand_down");
 
   // pick_move・fill_4x4 で共通の設定
-  const MotionConfig motion{
-    PICK.z, fill_release_dz, fill_lift_dz, lift_speed, pick_grasp_deg, gripper_open_deg,
+  MotionConfig motion{
+    PICK.z, lower_min_z, fill_release_dz, fill_lift_dz, lift_speed, pick_grasp_deg,
+    gripper_open_deg,
     fill_place_open_deg, hand_offset_deg, planar_tol_deg, comp,
     node->get_parameter_or<double>("grasp_tilt_front_deg", -1.5),
     node->get_parameter_or<double>("grasp_check_min_deg", 0.0),
