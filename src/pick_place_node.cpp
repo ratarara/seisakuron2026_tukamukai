@@ -38,6 +38,7 @@
 #include "moveit/move_group_interface/move_group_interface.hpp"
 #include "moveit/robot_state/robot_state.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "std_msgs/msg/string.hpp"
 #include "tf2/utils.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "tf2_ros/buffer.hpp"
@@ -1190,6 +1191,67 @@ bool run_pick_move(
 // ソルバーの答えから置く位置・向きを計算する（board_geometry）。
 // 途中で届かないと分かるとピースを持ったまま止まるので、動き出す前に全部のピースの手の向きを
 // 確かめる。手首が 1 回も回らない組み合わせなら、動かさずに false を返す
+// fill_4x4 の解と進み具合を、トピック /tukamukai/plan（std_msgs/String、JSON）に出す（#35）。
+// デモの画面（demo_view.py）が、これを読んで解の盤面と今何個目かを描く。
+// 後から起動した画面にも届くよう、最後の 1 つを残す（transient_local）。
+// {"rows": 4, "cols": 4, "pieces": [{"kind": "L", "cells": [[1, 0], ...]}, ...],
+//  "current": 今運んでいる番号（0 から。なければ -1）, "done": 置いた数,
+//  "phase": "ready" / "working" / "done" / "stopped"}
+class PlanReporter
+{
+public:
+  void start(
+    const rclcpp::Node::SharedPtr & node, int rows, int cols,
+    const std::vector<tukamukai::Placement> & solution)
+  {
+    pub_ = node->create_publisher<std_msgs::msg::String>(
+      "/tukamukai/plan", rclcpp::QoS(1).transient_local());
+    char buf[64];
+    pieces_ = "\"rows\": " + std::to_string(rows) + ", \"cols\": " + std::to_string(cols) +
+      ", \"pieces\": [";
+    for (size_t i = 0; i < solution.size(); ++i) {
+      pieces_ += std::string(i ? ", " : "") + "{\"kind\": \"" + solution[i].kind +
+        "\", \"cells\": [";
+      for (size_t k = 0; k < solution[i].cells.size(); ++k) {
+        std::snprintf(
+          buf, sizeof(buf), "%s[%d, %d]", k ? ", " : "", solution[i].cells[k].row,
+          solution[i].cells[k].col);
+        pieces_ += buf;
+      }
+      pieces_ += "]}";
+    }
+    pieces_ += "]";
+    update(-1, 0, "ready");
+  }
+
+  // 何も start していなければ何もしない（fill_4x4 以外のモード）
+  void update(int current, int done, const std::string & phase)
+  {
+    current_ = current;
+    done_ = done;
+    if (!pub_) {return;}
+    std_msgs::msg::String msg;
+    msg.data = "{" + pieces_ + ", \"current\": " + std::to_string(current) + ", \"done\": " +
+      std::to_string(done) + ", \"phase\": \"" + phase + "\"}";
+    pub_->publish(msg);
+  }
+
+  // 途中で止まったとき：最後に始めたピースのところで止まったことにする
+  void stopped() {update(current_, done_, "stopped");}
+
+private:
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_;
+  std::string pieces_;
+  int current_ = -1;
+  int done_ = 0;
+};
+
+PlanReporter & plan_reporter()
+{
+  static PlanReporter reporter;
+  return reporter;
+}
+
 // つかむ位置：取っ手の位置 [m] とピースの向き [deg]（上から見て反時計回り）
 struct PickSpot
 {
@@ -1318,12 +1380,14 @@ bool run_fill_4x4(
   for (size_t i = 0; i < moves.size(); ++i) {
     RCLCPP_INFO(logger, "[fill] ===== piece %zu / %zu : %c =====", i + 1, moves.size(),
       moves[i].kind);
+    plan_reporter().update(static_cast<int>(i), static_cast<int>(i), "working");
     if (!pick_and_place_piece(robot, logger, moves[i], c, yaws[i])) {
       RCLCPP_ERROR(logger, "[fill] stopped at piece %zu (%c)", i + 1, moves[i].kind);
       return false;
     }
   }
   RCLCPP_INFO(logger, "[fill] finished: all %zu pieces placed", moves.size());
+  plan_reporter().update(-1, static_cast<int>(moves.size()), "done");
   return true;
 }
 
@@ -1439,6 +1503,7 @@ bool run_fill_4x4_observe(
   for (size_t i = 0; i < solution.size(); ++i) {
     const auto & p = solution[i];
     RCLCPP_INFO(logger, "[fill] ===== piece %zu / %zu : %c =====", i + 1, solution.size(), p.kind);
+    plan_reporter().update(static_cast<int>(i), static_cast<int>(i), "working");
 
     // 撮影姿勢へ動き、着いたあとに撮った画像の結果を待つ
     const auto & a = o.observe;
@@ -1529,6 +1594,7 @@ bool run_fill_4x4_observe(
     }
   }
   RCLCPP_INFO(logger, "[fill] finished: all %zu pieces placed", solution.size());
+  plan_reporter().update(-1, static_cast<int>(solution.size()), "done");
   if (o.show_at_end) {
     const auto & s = o.show;
     if (robot.control_arm(s.x, s.y, s.z, s.roll, s.pitch, s.yaw)) {
@@ -1897,6 +1963,9 @@ int main(int argc, char ** argv)
     const tukamukai::CaseFrame frame{
       case_x, case_y, 0.0, angles::from_degrees(case_yaw_deg), tukamukai::kDefaultCellSize};
     const auto solution = tukamukai::solve(4, 4, {{'I', 1}, {'S', 1}, {'L', 2}});
+    if (solution) {
+      plan_reporter().start(node, 4, 4, *solution);  // デモの画面に解を出す（demo_view.py）
+    }
     std::optional<std::vector<PickSpot>> spots;
     const bool use_camera = (piece_source == "camera");
     if (!solution) {
@@ -1919,6 +1988,7 @@ int main(int argc, char ** argv)
       ok = spots.has_value() &&
         run_fill_4x4(controller, logger, frame, *solution, *spots, piece_source == "tray", motion);
     }
+    if (!ok) {plan_reporter().stopped();}
     keep_gripper = true;
   } else if (keep_start) {
     ok = run_lift_place(controller, logger, lift_dz, lift_speed, gripper_open_deg);
