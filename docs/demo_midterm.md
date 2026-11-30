@@ -96,6 +96,12 @@ xterm が開くので、動作ごとに Enter を押す（`q` + Enter で中止�
 ros2 launch tukamukai demo_4x4.launch.py
 ```
 
+高さを変えて試す例（つかむ高さと、そこから離す高さを指定）：
+
+```bash
+ros2 launch tukamukai demo_4x4.launch.py pick_z:=0.099 fill_release_dz:=0.010
+```
+
 1 個ごとに「撮影姿勢 A → 探す → つかむ → 手首を回す → 置く」を繰り返し、最後に撮影姿勢 B でケースを見せてホームに戻る。終わったら `Ctrl + C`。**非常停止にいつでも手が届くように。**
 
 - 速さは 0.3（`speed_scale:=0.3`）。慣れたら 0.5 くらいまで上げてよい
