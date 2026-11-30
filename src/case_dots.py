@@ -75,7 +75,8 @@ def fit_dot_grid(points, n, cell, yaw_ref=0.0, tol=0.3, min_ratio=0.75):
 
     points: 机の上の円の中心（N×2）。cell: 1 マスの大きさ（points と同じ単位）
     tol: 格子の位置からのずれの許容（マスの何倍か）。min_ratio: 円の数（n²/2）の何割が見つかればよいか
-    返り値: dict(corner=マス (0, 0) の外側の角, yaw=向き [rad], rms=ずれの二乗平均, used=使った点の数,
+    返り値: dict(corner=マス (0, 0) の外側の角, yaw=向き [rad], rms=ずれの二乗平均,
+                 pitch=円の並びから測ったマスの間隔（cell と同じ単位）, used=使った点の数,
                  expected=円の数, dot_at_origin=マス (0, 0) に円があるか, inliers=使った点の番号)
             合わなければ None
     """
@@ -124,10 +125,16 @@ def fit_dot_grid(points, n, cell, yaw_ref=0.0, tol=0.3, min_ratio=0.75):
     rr = np.array([[math.cos(fit_yaw), -math.sin(fit_yaw)],
                    [math.sin(fit_yaw), math.cos(fit_yaw)]])
     err = p[ok] - (model @ rr.T + corner)
+    # 円の並びの大きさ：格子（cell 間隔）に対して何倍に広がって見えるか。1 からずれていれば、
+    # マスの間隔が cell と違うか、投影（カメラの高さ・case_mark_z）がずれている
+    a = model - model.mean(axis=0)
+    b = (p[ok] - p[ok].mean(axis=0)) @ rr  # 向きをそろえる
+    scale = float(np.sum(a * b) / np.sum(a * a)) if np.sum(a * a) > 0 else 1.0
     return {
         'corner': corner,
         'yaw': fit_yaw,
         'rms': float(np.sqrt(np.mean(np.sum(err ** 2, axis=1)))),
+        'pitch': cell * scale,
         'used': int(ok.sum()),
         'expected': expected,
         'dot_at_origin': bool((i0 + j0) % 2 == int(keep)),

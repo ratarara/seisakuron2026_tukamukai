@@ -90,3 +90,12 @@ def test_find_dark_dots_ignores_thin_marks():
     assert len(found) == 3
     for c in centers:
         assert np.min(np.hypot(*(found - c).T)) < 1.0
+
+
+@pytest.mark.parametrize('pitch', [0.020, 0.0225])
+def test_pitch_is_measured(pitch):
+    """マスの間隔が cell と違うとき、pitch に実際の間隔が出る（4×4 なら 12% 違っても合わせられる）."""
+    pts = make_dots(4, (0.2, -0.04), math.radians(3.0), cell=pitch)
+    r = fit_dot_grid(pts, 4, CELL)
+    assert r is not None
+    assert r['pitch'] == pytest.approx(pitch, abs=1e-6)

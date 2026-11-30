@@ -311,7 +311,8 @@ class PieceTfNode(Node):
                 if pa is not None and pb is not None:
                     cv2.line(bgr, pa, pb, (255, 0, 255), 1)
         label = (f'case ({corner[0]:.3f}, {corner[1]:.3f}) {math.degrees(yaw):.1f}deg '
-                 f'dots {r["used"]}/{r["expected"]} rms {r["rms"] * 1000:.1f}mm')
+                 f'dots {r["used"]}/{r["expected"]} rms {r["rms"] * 1000:.1f}mm '
+                 f'pitch {r["pitch"] * 1000:.1f}mm')
         cv2.putText(bgr, label, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
         cv2.putText(bgr, label, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 1)
         if still:
