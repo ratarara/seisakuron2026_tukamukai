@@ -66,11 +66,16 @@ NODE_ARGS = {
     'case_x': ('0.22', float, 'fill_4x4 mode: x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', float, 'fill_4x4 mode: y [m] of the case corner'),
     'case_yaw_deg': ('0.0', float, 'fill_4x4 mode: case yaw [deg]'),
+    'case_cells': ('4', int, 'fill_4x4 mode: board width and height in cells'),
+    'case_wall': ('0.0', float, 'fill_4x4 mode: inset from the outside corner to cell (0, 0) [m]'),
+    'max_reach': ('0.0', float, 'fill_4x4: max radius [m] from base_link (0 = no check)'),
     'tray_x': ('0.20', float, 'fill_4x4 mode: x [m] of the first waiting piece (handle)'),
     'tray_y': ('0.12', float, 'fill_4x4 mode: y [m] of the first waiting piece (handle)'),
     'tray_dx': ('0.08', float, 'fill_4x4 mode: spacing [m] of the waiting pieces along x'),
     'tray_dy': ('0.09', float, 'fill_4x4 mode: spacing [m] of the waiting pieces along y'),
     'tray_piece_deg': ('0.0', float, 'fill_4x4 mode: yaw [deg] of the waiting pieces'),
+    'tray_file': (
+        '', str, 'fill_4x4 mode: YAML list of fixed tray spots (empty = legacy 2x2 grid)'),
     'piece_source': (
         'tray', str,
         'fill_4x4 mode: tray = fixed waiting positions, '
