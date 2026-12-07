@@ -1082,7 +1082,11 @@ struct MotionConfig
   double lower_min_z;      // step_by_step で下げられる高さの下限 [m]
   double release_dz;       // 置くとき、つかむ高さよりこれだけ上で離す [m]
   double dz;               // 持ち上げる高さ [m]
-  double speed;            // 上下・横の移動の速さ [m/s]
+  // まっすぐ動かすときの速さ [m/s]。ピースの近く（つかむために下ろす・置く）は near_speed で遅く、
+  // それ以外（真上での位置合わせ・持ち上げる・横へ運ぶ・離れる）は carry_speed で速く動かす。
+  // 1 個の時間の大半はこの直線の動きで、speed_scale は効かない（関節で動く区間だけに効く）
+  double near_speed;
+  double carry_speed;
   double grasp_deg;        // つかむ指の角度 [deg]
   double pick_open_deg;    // つかむ前に開く指の角度 [deg]
   double place_open_deg;   // 置いて離すときの指の角度 [deg]
@@ -1150,16 +1154,18 @@ bool pick_and_place_piece(
     };
   const auto straight = [&](const HandPose & to, const char * what) {
       return step(
-        robot.move_hand_cartesian({to_pose(to)}, c.speed, nullptr, logger, stopped, what), what);
+        robot.move_hand_cartesian({to_pose(to)}, c.carry_speed, nullptr, logger, stopped, what),
+        what);
     };
   // 補正は、つかむ場所・置く場所のそれぞれで、まず真上（周りに当たらない高さ）で横の位置を
   // 合わせ、同じずらし量のまま下ろし、下でもう一度合わせる。場所ごとにずらし量を測り直す
   Offset at_pick;
   Offset at_place;
-  const auto compensated = [&](const HandPose & to, Offset & offset, const char * what) {
+  const auto compensated = [&](
+    const HandPose & to, const double speed, Offset & offset, const char * what) {
       return step(
         robot.move_hand_compensated(
-          to_pose(to), c.speed, c.comp, offset, logger, piece_context + ": " + what,
+          to_pose(to), speed, c.comp, offset, logger, piece_context + ": " + what,
           c.comp_stop_on_fail), what);
     };
   // つかむために下ろすときだけ、手を grasp_tilt_front_deg だけ傾けた向きを目標にする
@@ -1178,7 +1184,7 @@ bool pick_and_place_piece(
         target.orientation, 0.0, angles::from_degrees(-c.grasp_tilt_front_deg));
       return step(
         robot.move_hand_compensated(
-          target, c.speed, c.comp, offset, logger, piece_context + ": " + what,
+          target, c.near_speed, c.comp, offset, logger, piece_context + ": " + what,
           c.comp_stop_on_fail), what);
     };
   // 握ったあとの指の角度を表示し、閉じきっていたら（空振り）指を開いて持ち上げ、止める
@@ -1221,7 +1227,8 @@ bool pick_and_place_piece(
     step(
     !c.comp.enabled ||
     robot.correct_position(
-      to_pose(above), c.speed, c.comp, at_pick, logger, piece_context + ": above the piece",
+      to_pose(above), c.carry_speed, c.comp, at_pick, logger,
+      piece_context + ": above the piece",
       c.comp_stop_on_fail),
     "correct above the piece") &&
     step(robot.move_gripper_angle(angles::from_degrees(c.pick_open_deg)), "open") &&
@@ -1229,10 +1236,10 @@ bool pick_and_place_piece(
     step(robot.move_gripper_angle(angles::from_degrees(c.grasp_deg)), "grasp") &&
     check_grasp() &&
     straight(above, "lift") &&
-    compensated(place_above_before_turn, at_place, "move sideways") &&
+    compensated(place_above_before_turn, c.carry_speed, at_place, "move sideways") &&
     (std::abs(yaw.wrist_turn) < 0.5 ||
     step(robot.rotate_wrist_to(yaw.place_hand, logger), "rotate the wrist")) &&
-    compensated(place, at_place, "put down") &&
+    compensated(place, c.near_speed, at_place, "put down") &&
     step(robot.move_gripper_angle(angles::from_degrees(c.place_open_deg)), "release") &&
     straight(place_above, "move away");
 }
@@ -1905,6 +1912,10 @@ int main(int argc, char ** argv)
   const double lower_speed = node->get_parameter_or<double>("lower_speed", 0.01);
   const double lift_dz = node->get_parameter_or<double>("lift_dz", 0.05);
   const double lift_speed = node->get_parameter_or<double>("lift_speed", 0.02);
+  // pick_move・fill_4x4：ピースから離れたところをまっすぐ動かす速さ [m/s]（持ち上げる・横へ運ぶ・
+  // 離れる）。ピースの近く（下ろす・置く）は lift_speed のまま。0 以下なら lift_speed と同じ
+  const double carry_speed_param = node->get_parameter_or<double>("carry_speed", 0.0);
+  const double carry_speed = carry_speed_param > 0.0 ? carry_speed_param : lift_speed;
   const double place_dx = node->get_parameter_or<double>("place_dx", 0.0);
   const double place_dy = node->get_parameter_or<double>("place_dy", 0.15);
   const double pick_grasp_deg = node->get_parameter_or<double>("pick_grasp_deg", -2.0);
@@ -2017,9 +2028,13 @@ int main(int argc, char ** argv)
   // camera_calib モード：ケースの真上で手の向きを変えて止まる（camera_calib.py が取り付け位置を計算）
   const bool is_camera_calib = (mode == "camera_calib");
 
+  RCLCPP_INFO(
+    logger, "[speed] joint moves speed_scale=%.2f, straight lines near the piece %.3f m/s, "
+    "away from the piece %.3f m/s", speed_scale, lift_speed, carry_speed);
+
   // pick_move・fill_4x4 で共通の設定
   MotionConfig motion{
-    PICK.z, lower_min_z, fill_release_dz, fill_lift_dz, lift_speed, pick_grasp_deg,
+    PICK.z, lower_min_z, fill_release_dz, fill_lift_dz, lift_speed, carry_speed, pick_grasp_deg,
     gripper_open_deg,
     fill_place_open_deg, hand_offset_deg, planar_tol_deg, comp,
     node->get_parameter_or<double>("grasp_tilt_front_deg", -1.5),

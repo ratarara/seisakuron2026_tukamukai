@@ -68,6 +68,11 @@ FILL_ARGS = {
     'comp_max_mm': ('15.0', 'pick_move mode: max total correction [mm] (safety)'),
     'comp_max_iter': ('2', 'pick_move mode: max number of correction moves'),
     'comp_max_tilt_deg': ('6.0', 'max total tilt correction [deg] (safety)'),
+    'lift_speed': ('0.02', 'straight-line speed near the piece (go down, put down) [m/s]'),
+    'carry_speed': (
+        '0.0', 'straight-line speed away from the piece (lift, move sideways, move away) '
+        '[m/s]. 0 = same as lift_speed',
+    ),
     'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),
