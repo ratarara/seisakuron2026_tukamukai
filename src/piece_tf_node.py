@@ -4,8 +4,8 @@
 # fill_4x4（piece_source:=tf）が、この tf を読んでピースをつかみ、置く向きまで手首を回す。
 #   ros2 run tukamukai piece_tf_node.py
 #
-# - 色の切り出し：堀さんの perception/scripts/colorecog の色の範囲と処理を使う
-#   （オレンジ＝L、緑＝S、青＝I。中間発表の 3 種類）
+# - 色と形：7 種類。色の近いもの（赤・オレンジ・黄、水色・青）はまとめて切り出し、形で見分ける
+#   （piece_detect.py。色の範囲は堀さんの perception/scripts/piece_detector.py をもとにした）
 # - 向き：ソルバーと同じ形を回して領域と重ね、一番よく重なる角度（C++ の piece_angle と同じ方法、
 #   docs/piece_angle.md）
 # - 位置：取っ手（領域の重心）を通るカメラの視線と、ピースの上面の高さ（plane_z）の平面との交点。
@@ -25,99 +25,13 @@ import cv2
 from cv_bridge import CvBridge
 from geometry_msgs.msg import TransformStamped
 import numpy as np
+from piece_detect import detect_pieces, piece_cells, rotate
 import rclpy
 from rclpy.node import Node
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformListener
-
-# 色の範囲（HSV、OpenCV の H は 0〜179）。perception/scripts/colorecog（堀さん）と同じ
-COLORS = {
-    # オレンジ。D415 では色相 H が 4〜7 に出て、下限 5 だと領域が欠けて見つからなかった（2026-11-16）。
-    # 赤（Z）を使うときは、赤と重なるので見直す
-    'L': ([0, 100, 100], [25, 255, 255]),
-    'S': ([30, 50, 40], [90, 255, 255]),     # 緑
-    'I': ([90, 70, 50], [130, 255, 255]),    # 青（水色を含む）
-}
-
-# ソルバーと同じ形（include/tukamukai/solver.hpp の shape()）。(行, 列)
-SHAPES = {
-    'I': [(0, 0), (0, 1), (0, 2), (0, 3)],
-    'O': [(0, 0), (0, 1), (1, 0), (1, 1)],
-    'T': [(0, 0), (0, 1), (0, 2), (1, 1)],
-    'S': [(0, 1), (0, 2), (1, 0), (1, 1)],
-    'Z': [(0, 0), (0, 1), (1, 1), (1, 2)],
-    'J': [(0, 0), (1, 0), (1, 1), (1, 2)],
-    'L': [(0, 2), (1, 0), (1, 1), (1, 2)],
-}
-
-
-def symmetry_period(kind):
-    """形が同じに見える回転の周期 [rad]."""
-    if kind == 'O':
-        return math.pi / 2
-    if kind in ('I', 'S', 'Z'):
-        return math.pi
-    return 2 * math.pi
-
-
-def rotate(x, y, yaw):
-    """画像を見て反時計回りに yaw 回す（画像は y が下向き）."""
-    c, s = math.cos(yaw), math.sin(yaw)
-    return x * c + y * s, -x * s + y * c
-
-
-def piece_cells(kind, yaw, cell_px, cx, cy):
-    """形を向き yaw・1 マス cell_px で (cx, cy) に置いたときの、4 マスの四角形の角 [px]."""
-    cells = SHAPES[kind]
-    mr = sum(r for r, _ in cells) / 4.0
-    mc = sum(c for _, c in cells) / 4.0
-    result = []
-    for r, c in cells:
-        corners = []
-        for dr, dc in ((-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)):
-            x, y = rotate((c + dc - mc) * cell_px, (r + dr - mr) * cell_px, yaw)
-            corners.append((cx + x, cy + y))
-        result.append(corners)
-    return result
-
-
-def estimate_angle(contour, kind, coarse_deg=5.0, fine_deg=0.5):
-    """輪郭の内側を 1 つのピースとみなし、(向き [rad], 重心 x, y, 1 マス [px], 重なり) を返す."""
-    m = cv2.moments(contour)
-    if m['m00'] <= 0:
-        return None
-    cx, cy = m['m10'] / m['m00'], m['m01'] / m['m00']
-    cell_px = math.sqrt(m['m00'] / 4.0)
-    pad = int(math.ceil(cell_px))
-    x, y, w, h = cv2.boundingRect(contour)
-    ox, oy = x - pad, y - pad
-    region = np.zeros((h + 2 * pad, w + 2 * pad), np.uint8)
-    cv2.drawContours(region, [contour], 0, 255, cv2.FILLED, offset=(-ox, -oy))
-    area = np.count_nonzero(region)
-
-    def overlap(yaw):
-        shape = np.zeros_like(region)
-        for cell in piece_cells(kind, yaw, cell_px, cx - ox, cy - oy):
-            cv2.fillConvexPoly(shape, np.round(np.array(cell)).astype(np.int32), 255)
-        both = np.count_nonzero(cv2.bitwise_and(region, shape))
-        return both / float(area + np.count_nonzero(shape) - both)
-
-    period = symmetry_period(kind)
-    best_yaw, best = 0.0, -1.0
-    for a in np.arange(0.0, period, math.radians(coarse_deg)):
-        s = overlap(a)
-        if s > best:
-            best_yaw, best = a, s
-    start = best_yaw
-    for a in np.arange(start - math.radians(coarse_deg), start + math.radians(coarse_deg) + 1e-9,
-                       math.radians(fine_deg)):
-        s = overlap(a)
-        if s > best:
-            best_yaw, best = a, s
-    yaw = math.remainder(best_yaw, 2 * math.pi)
-    return yaw, cx, cy, cell_px, best
 
 
 def quat_rotate(q, v):
@@ -191,28 +105,8 @@ class PieceTfNode(Node):
         self.K = np.array(msg.k, dtype=float).reshape(3, 3)
 
     def detect(self, bgr):
-        """色ごとに領域を見つけ、(種類, 向き, 重心 x, y, 1 マス, 重なり, 輪郭) の一覧を返す."""
-        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-        kernel = np.ones((5, 5), np.uint8)
-        h, w = bgr.shape[:2]
-        found = []
-        for kind, (lower, upper) in COLORS.items():
-            mask = cv2.inRange(hsv, np.array(lower), np.array(upper))
-            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            for contour in contours:
-                if cv2.contourArea(contour) < self.min_area:
-                    continue
-                x, y, bw, bh = cv2.boundingRect(contour)
-                if x <= 1 or y <= 1 or x + bw >= w - 1 or y + bh >= h - 1:
-                    continue  # 画像の端で切れている（角度を間違えやすい）
-                r = estimate_angle(contour, kind)
-                if r is None or r[4] < self.min_score:
-                    continue
-                found.append((kind,) + r + (contour,))
-        found.sort(key=lambda p: p[2])  # 画像の左から右の順
-        return found
+        """色と形でピースを見つける（piece_detect.detect_pieces）."""
+        return detect_pieces(bgr, self.min_area, self.min_score)
 
     def on_image(self, msg):
         # 処理が重いので、max_rate_hz より多くは処理しない（止まって撮るので、これで足りる）
@@ -254,6 +148,7 @@ class PieceTfNode(Node):
 
         self.image_frame = msg.header.frame_id
         bgr = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+        raw = bgr.copy()  # ケースは、ピースの線などを描く前の画像で探す
         pieces = self.detect(bgr)
 
         stamp_sec = Time.from_msg(msg.header.stamp).nanoseconds * 1e-9
@@ -274,7 +169,7 @@ class PieceTfNode(Node):
                         self.send_tf(msg.header.stamp, name, pos, robot_yaw)
             self.draw(bgr, kind, yaw, cx, cy, cell_px, contour, label)
         if camera is not None and self.case_detect:
-            self.detect_case(bgr, camera, still, msg.header.stamp)
+            self.detect_case(bgr, camera, still, msg.header.stamp, raw)
         if status:
             cv2.putText(bgr, status, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
         out = self.bridge.cv2_to_imgmsg(bgr, encoding='bgr8')
@@ -298,7 +193,7 @@ class PieceTfNode(Node):
         turned = math.degrees(2 * math.acos(min(1.0, dot)))
         return moved <= self.still_m and turned <= self.still_deg
 
-    def detect_case(self, bgr, camera, still, stamp):
+    def detect_case(self, bgr, camera, still, stamp, raw=None):
         """ケースを探して tf tukamukai_case を出す（case_rim.locate_case）.
 
         円が十分見えれば円で合わせて黒い 2 辺で角を決め、円が隠れていれば黒い 2 辺の L の字で見つける
@@ -308,10 +203,12 @@ class PieceTfNode(Node):
             return None if pos is None else pos[:2]
 
         r = locate_case(
-            bgr, project, self.case_cells, self.case_cell, self.case_inset, self.case_rim_width,
-            self.case_mark_z, self.case_rim_z, self.case_yaw_ref, self.case_dot_at_origin)
+            bgr if raw is None else raw, project, self.case_cells, self.case_cell,
+            self.case_inset, self.case_rim_width, self.case_mark_z, self.case_rim_z,
+            self.case_yaw_ref, self.case_dot_at_origin)
         if r is None:
-            cv2.putText(bgr, f'case: no {self.case_cells}x{self.case_cells} dots, no black rim L',
+            text = f'case: no {self.case_cells}x{self.case_cells} dots, no black rim L'
+            cv2.putText(bgr, text,
                         (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2)
             return
         corner, yaw = r['corner'], r['yaw']
