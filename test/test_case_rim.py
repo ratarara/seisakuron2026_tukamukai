@@ -167,3 +167,11 @@ def test_refine_with_dots_shifts_only():
     got, used, _ = refine_with_dots(start, yaw, dots, 4, CELL)
     assert used == 8
     assert np.allclose(got, corner, atol=1e-9)
+
+
+def test_black_l_without_case_is_ignored():
+    """机の上の黒い L の字（ケーブルや箱の縁）だけでは、ケースとみなさない."""
+    img = np.full((620, 640, 3), (170, 185, 200), np.uint8)
+    cv2.line(img, (100, 100), (100, 520), (15, 15, 15), 8)
+    cv2.line(img, (100, 100), (520, 100), (15, 15, 15), 8)
+    assert locate_case(img, project, 8, CELL, INSET, RIM, 0.0, 0.0) is None

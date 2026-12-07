@@ -213,18 +213,46 @@ def locate_case(bgr, project, n, cell, inset, rim_width, mark_z, rim_z, yaw_ref=
     mask = dark_mask(bgr)
     h, w = mask.shape[:2]
 
-    def is_dark_fraction(points):
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+
+    def fraction(points, m):
+        """机の上の点のうち、画像の中に写るものの何割が m（暗い）か（割合, 写った数）."""
         hit = total = 0
         for x, y in points:
-            # 机の上の点を画像に戻すかわりに、近くの画素を探す（project の逆がないので）
             px = inverse(x, y)
             if px is None:
                 continue
             u, v = px
             if 1 <= u < w - 1 and 1 <= v < h - 1:
                 total += 1
-                hit += mask[v - 1:v + 2, u - 1:u + 2].max() > 0
-        return hit / total if total else 0.0
+                hit += m[v - 1:v + 2, u - 1:u + 2].max() > 0
+        return (hit / total if total else 0.0), total
+
+    def is_dark_fraction(points):
+        return fraction(points, mask)[0]
+
+    value = hsv[:, :, 2]
+
+    def mean_value(points):
+        vals = []
+        for x, y in points:
+            px = inverse(x, y)
+            if px is not None and 1 <= px[0] < w - 1 and 1 <= px[1] < h - 1:
+                vals.append(float(value[px[1], px[0]]))
+        return (float(np.mean(vals)) if vals else None), len(vals)
+
+    def far_rim_is_bright(corner, yaw, contrast=25.0):
+        checked = 0
+        for side in (1, 2):
+            rim_v, seen = mean_value(rim_samples(corner, yaw, n, cell, inset, rim_width, side))
+            out_v, seen_out = mean_value(
+                rim_samples(corner, yaw, n, cell, inset + 0.006, 0.0, side))
+            if rim_v is None or out_v is None or seen < 8 or seen_out < 8:
+                continue
+            if rim_v - out_v < contrast:
+                return False
+            checked += 1
+        return checked > 0
 
     # project の逆（机の上 → 画像）を、画像の 4 隅から作る射影変換で近似する
     corners_px = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])
@@ -267,5 +295,11 @@ def locate_case(bgr, project, n, cell, inset, rim_width, mark_z, rim_z, yaw_ref=
         return None
     corner, yaw = rim_to_grid(rim, rim_width, inset)
     corner, used, _ = refine_with_dots(corner, yaw, dots, n, cell, dot_at_origin)
+    # ケースでない黒い L の字（ケーブル、箱の縁など）を除く：
+    #   - 見えている円が 2 つ以上、格子にぴったり乗る → ケース
+    #   - 円が足りなければ、奥と左の枠の上の面（白）が、そのすぐ外側（机）より明るいことを確かめる
+    #     （机も明るいので、白さだけでは区別できない）。どちらも写っていなければ、ケースとみなさない
+    if used < 2 and not far_rim_is_bright(corner, yaw):
+        return None
     return {'corner': corner, 'yaw': yaw, 'method': 'rim+dots' if used else 'rim',
             'dots_used': used, 'rim': rim, 'dots_px': dots_kept_px}
