@@ -382,6 +382,21 @@ ros2 launch tukamukai camera_calib.launch.py calib_x:=0.26 calib_y:=0.0
 - カメラの傾きのずれも、同じ高さなら横のずれと同じに見えるので、求めた mount に含まれる。撮影姿勢と大きく違う高さで校正しない（`calib_z` は撮影姿勢と同じ 0.30）
 - 計算は Mock で、取り付け位置をわざと (12, −20, 8) mm ずらした見え方を作って、ぴったり当てられることを確かめた（テストは `test/test_camera_calib_math.py`）。**実機ではまだ**
 
+## 4×4 を敷き詰める（カメラあり、2026-12-07 に 4 個とも入った）
+
+詳しい条件・結果・つまずいたことは [tests/2026-12-07_camera_4x4.md](tests/2026-12-07_camera_4x4.md)。
+
+```bash
+ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0
+ros2 launch tukamukai camera_d415.launch.py camera:=d435 mount_x:=0.0155 mount_y:=0.0114 mount_z:=0.032
+ros2 launch tukamukai demo_4x4.launch.py observe_x:=0.27 observe_y:=0.19 case_x:=0.214 case_y:=-0.033 \
+  comp_stop_on_fail:=false step_by_step:=true refine_max_iter:=1 refine_stop_on_fail:=false
+```
+
+- mount の値は 12/7 の機体（USB の変換器 `FT3HLGD9`）で合わせた値。**機体が変わったら合わせ直す**（上の記録の「カメラの取り付け位置の合わせ方」）
+- ケースは外側の角を土台の中心から前 22 cm・右 4 cm に置く
+- ピースは撮影姿勢 A から写る左側に。取っ手は土台から 30 cm 以内
+
 ## 5. 終了する
 
 1. **アームを手で支える**
