@@ -20,7 +20,7 @@ from collections import deque
 import json
 import math
 
-from case_dots import find_dark_dots, fit_dot_grid
+from case_rim import locate_case
 import cv2
 from cv_bridge import CvBridge
 from geometry_msgs.msg import TransformStamped
@@ -159,6 +159,17 @@ class PieceTfNode(Node):
         # 円の面（すり鉢の底）は机から 10 mm（2026-11-30 に定規で測った。#94）
         self.case_mark_z = self.declare_parameter('case_mark_z', 0.010).value
         self.case_yaw_ref = math.radians(self.declare_parameter('case_yaw_deg', 0.0).value)
+        # 枠の上の面の 2 辺（手前と右）が黒い（2026-12-07）。黒い 2 辺が交わる角がマス (0, 0) の角。
+        # 枠の外側の角から格子の角までの距離 [m]、枠の上の面の幅 [m]、枠の上の面の高さ [m]。
+        # 負の値なら盤の大きさで決める（8×8 は CAD の値 hardware/case/8x8_case.md、4×4 は仮の値）
+        inset = self.declare_parameter('case_inset_m', -1.0).value
+        rim_width = self.declare_parameter('case_rim_width_m', -1.0).value
+        self.case_inset = inset if inset >= 0 else (0.004 if self.case_cells == 8 else 0.005)
+        self.case_rim_width = rim_width if rim_width > 0 else (
+            0.003 if self.case_cells == 8 else 0.005)
+        self.case_rim_z = self.declare_parameter('case_rim_z', 0.016).value
+        # マス (0, 0) に円があるか（8×8・4×4 とも、ない）
+        self.case_dot_at_origin = self.declare_parameter('case_dot_at_origin', False).value
 
         self.bridge = CvBridge()
         self.K = None
@@ -288,26 +299,36 @@ class PieceTfNode(Node):
         return moved <= self.still_m and turned <= self.still_deg
 
     def detect_case(self, bgr, camera, still, stamp):
-        """黒い円を机の上に投影し、n×n・1 マスおきの模様に重ねてケースの位置を求める."""
-        dots = find_dark_dots(bgr)
-        table = []
-        pixels = []
-        for px, py in dots:
-            pos = self.project(camera, px, py, self.case_mark_z)
-            if pos is not None:
-                table.append(pos[:2])
-                pixels.append((px, py))
-        r = fit_dot_grid(table, self.case_cells, self.case_cell, self.case_yaw_ref)
+        """ケースを探して tf tukamukai_case を出す（case_rim.locate_case）.
+
+        円が十分見えれば円で合わせて黒い 2 辺で角を決め、円が隠れていれば黒い 2 辺の L の字で見つける
+        """
+        def project(px, py, z):
+            pos = self.project(camera, px, py, z)
+            return None if pos is None else pos[:2]
+
+        r = locate_case(
+            bgr, project, self.case_cells, self.case_cell, self.case_inset, self.case_rim_width,
+            self.case_mark_z, self.case_rim_z, self.case_yaw_ref, self.case_dot_at_origin)
         if r is None:
-            if len(table) > 0:
-                cv2.putText(bgr, f'case: {len(table)} dots, no {self.case_cells}x'
-                            f'{self.case_cells} pattern', (10, 50),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2)
+            cv2.putText(bgr, f'case: no {self.case_cells}x{self.case_cells} dots, no black rim L',
+                        (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2)
             return
         corner, yaw = r['corner'], r['yaw']
-        for k, (px, py) in enumerate(pixels):
-            color = (0, 255, 0) if k in r['inliers'] else (0, 0, 255)
+        fit = r.get('fit')
+        # 円：使った円は緑、使わなかった円は赤（L の字で見つけたときは白）
+        inliers = {int(k) for k in fit['inliers']} if fit is not None else set()
+        for k, (px, py) in enumerate(r['dots_px']):
+            color = (255, 255, 255) if fit is None else (
+                (0, 255, 0) if k in inliers else (0, 0, 255))
             cv2.circle(bgr, (int(px), int(py)), 4, color, 2)
+        if 'rim' in r:   # 黒い L の字（枠の上の面の線）
+            rim = r['rim']
+            for axis, length in ((rim['x'], rim['lengths'][0]), (rim['y'], rim['lengths'][1])):
+                pa = self.to_pixel(camera, rim['point'], self.case_rim_z)
+                pb = self.to_pixel(camera, rim['point'] + axis * length, self.case_rim_z)
+                if pa is not None and pb is not None:
+                    cv2.line(bgr, pa, pb, (0, 255, 255), 2)
         # マスの格子を画像に描く（机の上の点を画像に戻す）
         n, c = self.case_cells, self.case_cell
         rot = np.array([[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]])
@@ -317,16 +338,31 @@ class PieceTfNode(Node):
                 pb = self.to_pixel(camera, corner + rot @ (np.array(b) * c), self.case_mark_z)
                 if pa is not None and pb is not None:
                     cv2.line(bgr, pa, pb, (255, 0, 255), 1)
-        label = (f'case ({corner[0]:.3f}, {corner[1]:.3f}) {math.degrees(yaw):.1f}deg '
-                 f'dots {r["used"]}/{r["expected"]} rms {r["rms"] * 1000:.1f}mm '
-                 f'pitch {r["pitch"] * 1000:.1f}mm')
+        # マス (0, 0) の角（黒い角）に印
+        p0 = self.to_pixel(camera, corner, self.case_mark_z)
+        if p0 is not None:
+            cv2.circle(bgr, p0, 7, (0, 255, 255), 2)
+        label = f'case ({corner[0]:.3f}, {corner[1]:.3f}) {math.degrees(yaw):.1f}deg {r["method"]}'
+        if fit is not None:
+            label += (f' dots {fit["used"]}/{fit["expected"]} rms {fit["rms"] * 1000:.1f}mm '
+                      f'pitch {fit["pitch"] * 1000:.1f}mm')
+        else:
+            label += f' dots {r["dots_used"]}'
         cv2.putText(bgr, label, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
         cv2.putText(bgr, label, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 1)
+        if r['method'] == 'dots':
+            cv2.putText(bgr, 'black rim not clear: corner chosen by case_yaw_deg', (10, 94),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+        if fit is None:
+            # 円が足りないときは、位置だけ出す（カメラの高さの確認と校正には使わない）
+            if still:
+                self.send_tf(stamp, 'tukamukai_case', [corner[0], corner[1]], yaw, z=0.0)
+            return
         # ケースのマスの間隔（case_cell_m）は決まっているので、測った間隔との比から、
         # カメラの円の面からの高さを逆算できる（真下に近い向きで見ているとき）。
         # tf の高さとの差が大きければ、カメラの位置（腕のたわみ・取り付け位置）がずれている
         height_tf = camera[0][2] - self.case_mark_z
-        height_case = height_tf * self.case_cell / r['pitch']
+        height_case = height_tf * self.case_cell / fit['pitch']
         check = (f'camera height: tf {height_tf * 1000:.0f}mm, from case dots '
                  f'{height_case * 1000:.0f}mm (diff {(height_tf - height_case) * 1000:+.0f}mm)')
         cv2.putText(bgr, check, (10, 72), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
@@ -334,7 +370,8 @@ class PieceTfNode(Node):
         if still:
             self.get_logger().info(
                 f'[case] corner ({corner[0]:.3f}, {corner[1]:.3f}) yaw '
-                f'{math.degrees(yaw):.1f} deg, pitch {r["pitch"] * 1000:.1f} mm, {check}',
+                f'{math.degrees(yaw):.1f} deg ({r["method"]}), '
+                f'pitch {fit["pitch"] * 1000:.1f} mm, {check}',
                 throttle_duration_sec=5.0)
         if still:
             self.send_tf(stamp, 'tukamukai_case', [corner[0], corner[1]], yaw, z=0.0)
@@ -344,8 +381,8 @@ class PieceTfNode(Node):
                 'frame_id': self.image_frame,
                 'corner': [float(corner[0]), float(corner[1])],
                 'center': [float(center[0]), float(center[1])],
-                'yaw': float(yaw), 'pitch': float(r['pitch']), 'cell': float(self.case_cell),
-                'rms': float(r['rms']), 'used': int(r['used']),
+                'yaw': float(yaw), 'pitch': float(fit['pitch']), 'cell': float(self.case_cell),
+                'rms': float(fit['rms']), 'used': int(fit['used']), 'method': r['method'],
                 'camera': [float(v) for v in camera[0]], 'mark_z': float(self.case_mark_z),
                 'height_tf': float(height_tf), 'height_case': float(height_case),
             })))
