@@ -71,7 +71,7 @@ install(TARGETS solver_demo solver_viz pick_place_node
 install(DIRECTORY include/
   DESTINATION include)
 # Python のノード（ros2 run tukamukai piece_tf_node.py）
-install(PROGRAMS src/piece_tf_node.py
+install(PROGRAMS src/piece_tf_node.py src/case_dots.py
   DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config
   DESTINATION share/${PROJECT_NAME})
@@ -110,6 +110,10 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_tray_layout test/test_tray_layout.cpp)
   target_link_libraries(test_tray_layout tukamukai_geometry)
+
+  # Python の処理（ケースの黒い円の並び、src/case_dots.py）
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_case_dots test/test_case_dots.py)
 endif()
 
 ament_package()

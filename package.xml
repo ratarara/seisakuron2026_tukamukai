@@ -19,6 +19,10 @@
   <depend>visualization_msgs</depend>
   <depend>libopencv-dev</depend>
 
+  <!-- Python のノード（piece_tf_node.py など）と、その pytest が使う -->
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>
@@ -32,6 +36,7 @@
   <exec_depend>moveit_configs_utils</exec_depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
 

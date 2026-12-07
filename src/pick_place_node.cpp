@@ -1420,7 +1420,31 @@ struct ObserveConfig
   int refine_max_iter;
   double refine_max_shift;  // 撮り直しで、これより遠くに見えたピースは別のものとみなす [m]
   double refine_done;       // 直す量がこれより小さくなったら撮り直しをやめる [m]
+  // 始めに撮影姿勢 B でケースを撮り、認識のノードが出す tf tukamukai_case の位置に置くか
+  // （case_source:=camera）。false なら case_x・case_y・case_yaw_deg の位置
+  bool case_from_camera;
 };
+
+// 認識のノードが出す tf "tukamukai_case"（マス (0, 0) の外側の角と、ケースの向き）を、
+// min_stamp より後に撮った画像のものが来るまで（deadline まで）待って読む
+std::optional<tukamukai::CaseFrame> read_case_tf(
+  const rclcpp::Node::SharedPtr & node, const tf2_ros::Buffer & buffer, const int64_t min_stamp,
+  const rclcpp::Time & deadline, const double cell_size)
+{
+  for (;; ) {
+    try {
+      const auto t = buffer.lookupTransform("base_link", "tukamukai_case", tf2::TimePointZero);
+      if (rclcpp::Time(t.header.stamp, RCL_ROS_TIME).nanoseconds() >= min_stamp) {
+        return tukamukai::CaseFrame{
+          t.transform.translation.x, t.transform.translation.y, 0.0,
+          tf2::getYaw(t.transform.rotation), cell_size};
+      }
+    } catch (const tf2::TransformException &) {
+    }
+    if (node->now() > deadline) {return std::nullopt;}
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+}
 
 // 撮影姿勢に着いたあと（settle_sec 後）に撮った画像の認識結果を待つ。見つからなければ空
 std::vector<tukamukai::DetectedPiece> wait_fresh_pieces(
@@ -1512,12 +1536,37 @@ bool refine_from_above(
 // 毎回撮り直すので、ピースが動いても次の画像の位置を使える。ケースの中のピースはつかまない
 bool run_fill_4x4_observe(
   PickAndPlace & robot, const rclcpp::Logger & logger, const rclcpp::Node::SharedPtr & node,
-  const tf2_ros::Buffer & buffer, const tukamukai::CaseFrame & frame,
+  const tf2_ros::Buffer & buffer, tukamukai::CaseFrame frame,
   const std::vector<tukamukai::Placement> & solution, const ObserveConfig & o,
   MotionConfig & c, const int case_cells)
 {
   RCLCPP_INFO(logger, "[fill] solution:\n%s",
     tukamukai::render(case_cells, case_cells, solution).c_str());
+  if (o.case_from_camera) {
+    // 始めに撮影姿勢 B でケースを撮り、置く場所の基準にする。ピースを置くと
+    // ケースの黒い円が隠れるので、空のうちに 1 回だけ見る
+    const auto & s = o.show;
+    if (!robot.control_arm(s.x, s.y, s.z, s.roll, s.pitch, s.yaw)) {
+      RCLCPP_ERROR(logger, "[fill] could not move to the pose to look at the case");
+      return false;
+    }
+    const auto arrived = node->now();
+    const auto found = read_case_tf(
+      node, buffer, (arrived + rclcpp::Duration::from_seconds(o.settle_sec)).nanoseconds(),
+      arrived + rclcpp::Duration::from_seconds(o.settle_sec + o.wait_sec), frame.cell_size);
+    if (!found) {
+      RCLCPP_ERROR(
+        logger, "[fill] the case was not found within %.1f s. Is the whole case in view? "
+        "Are the black dots visible? (case_source:=fixed uses case_x / case_y)",
+        o.settle_sec + o.wait_sec);
+      return false;
+    }
+    RCLCPP_INFO(
+      logger, "[fill] case found: corner (%.3f, %.3f) yaw %.1f deg  (fixed: (%.3f, %.3f) %.1f)",
+      found->x, found->y, angles::to_degrees(found->yaw), frame.x, frame.y,
+      angles::to_degrees(frame.yaw));
+    frame = *found;
+  }
   for (size_t i = 0; i < solution.size(); ++i) {
     const auto & p = solution[i];
     RCLCPP_INFO(logger, "[fill] ===== piece %zu / %zu : %c =====", i + 1, solution.size(), p.kind);
@@ -1832,7 +1881,8 @@ int main(int argc, char ** argv)
     node->get_parameter_or<double>("show_hold_sec", 3.0),
     static_cast<int>(node->get_parameter_or<int64_t>("refine_max_iter", 2)),
     node->get_parameter_or<double>("refine_max_shift", 0.03),
-    node->get_parameter_or<double>("refine_done_mm", 2.0) / 1000.0};
+    node->get_parameter_or<double>("refine_done_mm", 2.0) / 1000.0,
+    node->get_parameter_or<std::string>("case_source", "fixed") == "camera"};
   // tf を受け取り始めるのは時間がかかるので、最初に作っておく
   const auto tf_buffer = std::make_shared<tf2_ros::Buffer>(node->get_clock());
   const auto tf_listener = std::make_shared<tf2_ros::TransformListener>(*tf_buffer, node, false);
