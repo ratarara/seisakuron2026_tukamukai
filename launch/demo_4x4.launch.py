@@ -30,13 +30,15 @@ from launch_ros.parameter_descriptions import ParameterValue
 RECOGNIZER_ARGS = {
     'image_topic': ('/camera/color/image_raw', 'color image topic'),
     'plane_z': ('0.005', 'height [m] of the top of the pieces (from base_link)'),
+    'case_cells': ('4', 'cells per side of the case (4 or 8)'),
+    'case_mark_z': ('0.010', 'height [m] of the black dots in the case (from base_link)'),
 }
 
 # fill_4x4 に渡すもの
 FILL_ARGS = {
     'step_by_step': ('false', 'true: confirm each motion with Enter (opens xterm)'),
     'speed_scale': ('0.3', 'speed scale 0.0-1.0'),
-    'observe_x': ('0.24', 'hand x [m] to look at the pieces (pose A)'),
+    'observe_x': ('0.30', 'hand x [m] to look at the pieces (pose A)'),
     'observe_y': ('0.17', 'hand y [m] to look at the pieces (pose A)'),
     'observe_z': ('0.30', 'hand height [m] to look at the pieces (pose A)'),
     'show_x': ('0.31', 'hand x [m] to show the case at the end (pose B)'),
@@ -52,10 +54,25 @@ FILL_ARGS = {
     'comp_stop_on_fail': (
         'true', 'pick_move / fill_4x4: stop if compensation fails or exceeds a limit',
     ),
-    'pick_z': ('0.109', 'hand height [m] when grasping'),
+    'pick_z': ('0.106', 'hand height [m] when grasping'),
+    'fill_release_dz': ('0.007', 'fill_4x4 mode: release this much [m] above pick_z'),
+    'hand_offset_deg': (
+        '0.0', 'hand yaw - piece yaw [deg] (0: fingers across the handle thickness)',
+    ),
+    'grasp_tilt_front_deg': (
+        '-1.5',
+        'pick_move / fill_4x4: target hand tilt [deg] when going down to grasp '
+        '(+ = fingertip to the front)',
+    ),
+    'comp_max_mm': ('15.0', 'pick_move mode: max total correction [mm] (safety)'),
+    'comp_max_iter': ('2', 'pick_move mode: max number of correction moves'),
+    'comp_max_tilt_deg': ('6.0', 'max total tilt correction [deg] (safety)'),
     'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),
+    'case_source': (
+        'fixed', 'fixed = case_x / case_y, camera = find the black dots of the case first',
+    ),
     'place_order': ('walls_first', 'walls_first = from a corner, solver = solver order'),
 }
 
@@ -97,6 +114,12 @@ def layout_message(context):
         f'ケース：マス (0, 0) の外側の角を ({cx:.3f}, {cy:.3f})。'
         f'マスは x {cx:.3f}〜{cx + size:.3f}、y {cy:.3f}〜{cy + size:.3f}',
         f'        定規なら {ruler(cx, cy)}',
+    ]
+    if LaunchConfiguration('case_source').perform(context) == 'camera':
+        lines.append(
+            '        （case_source:=camera：始めに撮影姿勢 B でケースの黒い円を見て、'
+            'その位置に置く。上の位置は目安。ケースは空にしておく）')
+    lines += [
         'ピース（取っ手の中心、向きは自由）：',
     ]
     for name, x, y in PIECE_SPOTS:
@@ -127,6 +150,10 @@ def generate_launch_description():
         parameters=[{
             'image_topic': LaunchConfiguration('image_topic'),
             'plane_z': ParameterValue(LaunchConfiguration('plane_z'), value_type=float),
+            'case_cells': ParameterValue(LaunchConfiguration('case_cells'), value_type=int),
+            'case_mark_z': ParameterValue(LaunchConfiguration('case_mark_z'), value_type=float),
+            'case_yaw_deg': ParameterValue(
+                LaunchConfiguration('case_yaw_deg'), value_type=float),
         }],
     )
 
@@ -139,6 +166,7 @@ def generate_launch_description():
 
     fill_args = {'mode': 'fill_4x4', 'piece_source': 'camera'}
     fill_args.update({name: LaunchConfiguration(name) for name in FILL_ARGS})
+    fill_args['case_cells'] = LaunchConfiguration('case_cells')  # 認識のノードと同じ盤の大きさ
     fill = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(

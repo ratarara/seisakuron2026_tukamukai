@@ -1,3 +1,4 @@
+# 黒いエリアの中心点と画面の中心点の距離をrelative_xとrelative_yで表現しています
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Image
@@ -11,33 +12,27 @@ TETROMINOES = {
     "I-TYPE": [
         [1, 1, 1, 1]
     ],
-
     "L-TYPE": [
         [1, 0],
         [1, 0],
         [1, 1]
     ],
-
     "Z-TYPE": [
         [0, 1, 1],
         [1, 1, 0]
     ],
-
     "O-TYPE": [
         [1, 1],
         [1, 1]
     ],
-
     "T-TYPE": [
         [1, 1, 1],
         [0, 1, 0]
     ],
-
     "S-TYPE":[
         [1, 1, 0],
         [0, 1, 1]
     ],
-
     "*L-TYPE":[
         [0, 1],
         [0, 1],
@@ -47,7 +42,7 @@ TETROMINOES = {
 
 
 def trim_grid(grid):
-    """空白の行と列を取り除く"""
+   # 空白の行と列を取り除く
 
     grid = np.array(grid, dtype=np.uint8)
 
@@ -64,17 +59,14 @@ def trim_grid(grid):
 
 
 def grid_key(grid):
-    """マス目を比較用の文字列に変換"""
-
+    #マス目を比較用の文字列に変換
     return tuple(
         ''.join(str(int(v)) for v in row)
         for row in grid
     )
 
-
 def classify_tetromino(contour):
     #輪郭からテトリス形状を判定する
-
     x, y, w, h = cv2.boundingRect(contour)
 
     if w <= 0 or h <= 0:
@@ -117,11 +109,9 @@ def classify_tetromino(contour):
 
     # 各マスに物体が存在するか確認
     for row in range(rows):
-
         grid_row = []
 
         for col in range(cols):
-
             x1 = round(col * cell_w)
             x2 = round((col + 1) * cell_w)
 
@@ -149,7 +139,7 @@ def classify_tetromino(contour):
     if grid.size == 0:
         return "UNKNOWN"
 
-    # 登録された3種類と比較
+    # 登録された形状と比較
     for shape_name, template in TETROMINOES.items():
 
         template = np.array(
@@ -176,8 +166,6 @@ def classify_tetromino(contour):
 
     return "OTHER"
 
-
-
 class ColorObjectDetector(Node):
 
     def __init__(self):
@@ -188,9 +176,9 @@ class ColorObjectDetector(Node):
 
         # カメラの内部パラメータ
 
-#Noneはカメラの焦点距離
-#[ros2 topic echo --once /camera/camera/color/camera_info]で数値を得る
-#上から順に１番目５番目３番目６番目の値を使う
+        #Noneはカメラの焦点距離
+        #[ros2 topic echo --once /camera/camera/color/camera_info]で数値を得る
+        #上から順に１番目５番目３番目６番目の値を使う
         self.fx = None   # 水平方向の焦点距離
         self.fy = None   # 垂直方向の焦点距離
         self.cx = None   # 画像中心の横座標 (ppx)
@@ -217,13 +205,13 @@ class ColorObjectDetector(Node):
 
         # 色の設定（HSV）
         self.colors = {
+            'RED': [
+                ([0, 100, 100], [4, 255, 255])
+            ],
             'ORANGE': [
-                ([5, 100, 100], [10, 255, 255])
+                ([5, 100, 100], [20, 255, 255])
             ],
-            'daidai': [
-                ([15, 100, 100], [20, 255, 255])
-            ],
-            'yellow': [
+            'YELLOW': [
                 ([20, 100, 100], [30, 255, 255])
             ],
             'GREEN': [
@@ -233,10 +221,10 @@ class ColorObjectDetector(Node):
                 ([90, 70, 50], [110, 255, 255])
             ],
             'BLUE': [
-                ([110, 70, 50], [130, 255, 255])
+                ([110, 70, 50], [118, 255, 255])
             ],
             'PURPLE': [
-                ([140, 70, 50], [170, 255, 255])
+                ([120, 70, 50], [170, 255, 255])
             ]
         }
 
@@ -245,7 +233,6 @@ class ColorObjectDetector(Node):
         )
 
     # 深度画像の取得
-
     def depth_callback(self, msg):
 
         self.depth_image = self.bridge.imgmsg_to_cv2(
@@ -254,7 +241,6 @@ class ColorObjectDetector(Node):
         )
 
     # 深度を取得する関数
-
     def get_depth(
         self,
         pixel_x,
@@ -336,9 +322,7 @@ class ColorObjectDetector(Node):
         kernel = np.ones((5, 5), np.uint8)
 
         # 色ごとの物体検出
-
         for name, ranges in self.colors.items():
-
             object_number = 0
 
             mask = np.zeros(
@@ -347,7 +331,6 @@ class ColorObjectDetector(Node):
             )
 
             for lower, upper in ranges:
-
                 color_mask = cv2.inRange(
                     hsv,
                     np.array(lower),
@@ -374,11 +357,9 @@ class ColorObjectDetector(Node):
 
             # 前のフレームと比較して輪郭を安定させる
             if name in self.previous_masks:
-
                 previous_mask = self.previous_masks[name]
 
                 if previous_mask.shape == mask.shape:
-
                     mask = cv2.addWeighted(
                         mask,
                         0.6,
@@ -403,26 +384,21 @@ class ColorObjectDetector(Node):
             )
 
             # 検出した物体を処理
-
             for contour in contours:
-
                 area = cv2.contourArea(contour)
 
                 if area < 500:
                     continue
-
 
                 object_number += 1
                 object_name = f'{name}_{object_number}'
 
                 x, y, w, h = cv2.boundingRect(contour)
 
-
-# テトリス形状の判定
-
+                # テトリス形状の判定
                 shape_name = classify_tetromino(contour)
 
-# 色名・番号・形状を表示
+                # 色名・番号・形状を表示
                 label = f'{object_name} {shape_name}'
 
                 cv2.putText(
@@ -434,8 +410,6 @@ class ColorObjectDetector(Node):
                     (0, 255, 255),
                     2
                 )
-
-
 
                 # 色の枠の左上に番号を表示
                 label_y = max(y - 10, 20)
@@ -495,8 +469,14 @@ class ColorObjectDetector(Node):
                     cv2.CHAIN_APPROX_SIMPLE
                 )
 
-                for black_contour in black_contours:
+                height, width = frame.shape[:2]
 
+                center_x = width // 2
+                center_y = height // 2
+
+                black_detected = False
+
+                for black_contour in black_contours:
                     black_area = cv2.contourArea(black_contour)
 
                     if black_area < 15:
@@ -516,6 +496,9 @@ class ColorObjectDetector(Node):
                     black_cx = bx + bw // 2
                     black_cy = by + bh //2
 
+                    relative_x = black_cx - center_x
+                    relative_y = black_cy - center_y
+
                     # 黒い領域の中心に黄色い点
                     cv2.circle(
                         frame,
@@ -524,9 +507,13 @@ class ColorObjectDetector(Node):
                         (0, 255, 255),
                         -1
                     )
+                    black_detected = True
+
+                if not black_detected:
+                    relative_x = 0,
+                    relative_y = 0,
 
                 # 白い領域を検出
-
                 white_mask = cv2.inRange(
                     roi_smooth,
                     np.array([0, 0, 59]),
@@ -587,7 +574,6 @@ class ColorObjectDetector(Node):
                     )
 
                     # 深度を取得
-
                     distance_m = self.get_depth(
                         white_cx,
                         white_cy,
@@ -596,15 +582,12 @@ class ColorObjectDetector(Node):
                     )
 
                     if distance_m is not None:
-
                         depth_text = f'{distance_m:.3f} m'
 
                     else:
-
                         depth_text = '-- m'
 
                     # X方向の実距離を計算
-
                     if (
                         distance_m is not None
                         and self.fx is not None
@@ -620,22 +603,17 @@ class ColorObjectDetector(Node):
                         x_text = f'{offset_x_m:+.3f} m'
 
                     else:
-
                         x_text = '-- m'
 
                     # 画面上部に表示する情報
-
                     white_info.append(
                         f'{object_name}  '
-                        f'Y(Depth): {depth_text}'
+                        f'Z(Depth): {depth_text}'
                     )
 
         # 情報を画面上部に表示
-
         if white_info:
-
             panel_height = 15 + len(white_info) * 30
-
             cv2.rectangle(
                 frame,
                 (5, 5),
@@ -645,7 +623,6 @@ class ColorObjectDetector(Node):
             )
 
             for i, text in enumerate(white_info):
-
                 cv2.putText(
                     frame,
                     text,
@@ -657,7 +634,6 @@ class ColorObjectDetector(Node):
                 )
 
         # 画像表示
-
         cv2.imshow(
             'Color Object Detection',
             frame

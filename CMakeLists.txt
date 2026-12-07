@@ -28,7 +28,7 @@ target_include_directories(tukamukai_solver PUBLIC
 
 # マスの座標をケース座標・ロボット座標に直す、手の向きを決める（ROS に依存しないライブラリ、#31・#27）
 add_library(tukamukai_geometry
-  src/board_geometry.cpp src/grasp_yaw.cpp src/piece_assignment.cpp)
+  src/board_geometry.cpp src/grasp_yaw.cpp src/piece_assignment.cpp src/tray_layout.cpp)
 target_include_directories(tukamukai_geometry PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -71,7 +71,8 @@ install(TARGETS solver_demo solver_viz pick_place_node
 install(DIRECTORY include/
   DESTINATION include)
 # Python のノード（ros2 run tukamukai piece_tf_node.py）
-install(PROGRAMS src/piece_tf_node.py
+install(PROGRAMS src/piece_tf_node.py src/case_dots.py src/camera_calib.py
+  src/camera_calib_math.py
   DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config
   DESTINATION share/${PROJECT_NAME})
@@ -108,6 +109,13 @@ if(BUILD_TESTING)
   ament_add_gtest(test_piece_angle test/test_piece_angle.cpp)
   target_link_libraries(test_piece_angle tukamukai_angle)
 
+  ament_add_gtest(test_tray_layout test/test_tray_layout.cpp)
+  target_link_libraries(test_tray_layout tukamukai_geometry)
+
+  # Python の処理（ケースの黒い円の並び、src/case_dots.py）
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_case_dots test/test_case_dots.py)
+  ament_add_pytest_test(test_camera_calib_math test/test_camera_calib_math.py)
   ament_add_gtest(test_place_order test/test_place_order.cpp)
   target_link_libraries(test_place_order tukamukai_solver)
 endif()
