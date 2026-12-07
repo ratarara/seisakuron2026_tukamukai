@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -1856,6 +1857,8 @@ int main(int argc, char ** argv)
 
   // hand_down モードでは、グリッパを一度開いてから down_gripper_deg まで閉じる
   const bool is_hand_down = (mode == "hand_down");
+  // camera_calib モード：ケースの真上で手の向きを変えて止まる（camera_calib.py が取り付け位置を計算）
+  const bool is_camera_calib = (mode == "camera_calib");
 
   // pick_move・fill_4x4 で共通の設定
   const MotionConfig motion{
@@ -1882,7 +1885,7 @@ int main(int argc, char ** argv)
   }
   // 手を真下に向けるモードでは、肘を折りたたみすぎて根本にぶつからないよう制限する
   if (is_hand_down || mode == "lower" || keep_start || mode == "pick_move" ||
-    mode == "fingertip_zero" || mode == "fill_4x4")
+    mode == "fingertip_zero" || mode == "fill_4x4" || is_camera_calib)
   {
     controller.set_elbow_limit(down_elbow_min_deg, down_elbow_max_deg);
   }
@@ -1921,6 +1924,40 @@ int main(int argc, char ** argv)
     }
     keep_gripper = true;
     keep_pose = true;
+  } else if (is_camera_calib) {
+    // ケースの真上（calib_x, calib_y、高さ calib_z）で、手の向きを calib_yaws_deg の順に変えて
+    // calib_hold_sec ずつ止まる。届かない向きは飛ばす。2 つ以上の向きで止まれれば成功
+    const double cx = node->get_parameter_or<double>("calib_x", 0.26);
+    const double cy = node->get_parameter_or<double>("calib_y", 0.0);
+    const double cz = node->get_parameter_or<double>("calib_z", 0.30);
+    const double hold = node->get_parameter_or<double>("calib_hold_sec", 5.0);
+    const std::string yaws_text =
+      node->get_parameter_or<std::string>("calib_yaws_deg", "-90,0,90,180");
+    std::vector<double> yaws;
+    std::stringstream ss(yaws_text);
+    std::string item;
+    while (std::getline(ss, item, ',')) {
+      try {
+        yaws.push_back(std::stod(item));
+      } catch (const std::exception &) {
+        RCLCPP_ERROR(logger, "[camera_calib] bad calib_yaws_deg: %s", yaws_text.c_str());
+      }
+    }
+    int reached = 0;
+    for (const double yaw : yaws) {
+      if (controller.aborted()) {break;}
+      const bool moved = controller.control_arm(cx, cy, cz, -180.0, 0.0, yaw);
+      RCLCPP_INFO(
+        logger, "[camera_calib] hand above (%.3f, %.3f, %.3f) yaw %.0f deg : %s", cx, cy, cz, yaw,
+        moved ? "OK, holding" : "FAILED (skipped)");
+      if (!moved) {continue;}
+      ++reached;
+      std::this_thread::sleep_for(std::chrono::duration<double>(hold));
+    }
+    ok = reached >= 2;
+    RCLCPP_INFO(
+      logger, "[camera_calib] held at %d of %zu yaws%s", reached, yaws.size(),
+      ok ? "" : " (need 2 or more)");
   } else if (mode == "lower") {
     HandPose start = hand_down_pose;  // 位置（down_x, down_y）と向きは hand_down と同じ
     start.z = lower_start_z;
