@@ -21,7 +21,7 @@ find_package(tf2_ros REQUIRED)
 find_package(visualization_msgs REQUIRED)
 
 # ソルバー（ROS に依存しないライブラリ）
-add_library(tukamukai_solver src/solver.cpp)
+add_library(tukamukai_solver src/solver.cpp src/place_order.cpp)
 target_include_directories(tukamukai_solver PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -116,6 +116,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_case_dots test/test_case_dots.py)
   ament_add_pytest_test(test_camera_calib_math test/test_camera_calib_math.py)
+  ament_add_gtest(test_place_order test/test_place_order.cpp)
+  target_link_libraries(test_place_order tukamukai_solver)
 endif()
 
 ament_package()

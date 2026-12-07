@@ -79,6 +79,10 @@ NODE_ARGS = {
     'case_cells': ('4', int, 'fill_4x4 mode: board width and height in cells'),
     'case_wall': ('0.0', float, 'fill_4x4 mode: inset from the outside corner to cell (0, 0) [m]'),
     'max_reach': ('0.0', float, 'fill_4x4: max radius [m] from base_link (0 = no check)'),
+    'place_order': (
+        'walls_first', str, 'fill_4x4 mode: walls_first = place pieces so that few go into a gap '
+        'closed on both sides (from a corner), solver = the order of the solver (#91)',
+    ),
     'tray_x': ('0.20', float, 'fill_4x4 mode: x [m] of the first waiting piece (handle)'),
     'tray_y': ('0.12', float, 'fill_4x4 mode: y [m] of the first waiting piece (handle)'),
     'tray_dx': ('0.08', float, 'fill_4x4 mode: spacing [m] of the waiting pieces along x'),

@@ -73,6 +73,7 @@ FILL_ARGS = {
     'case_source': (
         'fixed', 'fixed = case_x / case_y, camera = find the black dots of the case first',
     ),
+    'place_order': ('walls_first', 'walls_first = from a corner, solver = solver order'),
 }
 
 # 置き方の表示だけに使う

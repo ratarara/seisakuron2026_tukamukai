@@ -30,6 +30,7 @@
 #include <memory>
 #include <optional>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -48,6 +49,7 @@
 #include "tukamukai/board_geometry.hpp"
 #include "tukamukai/grasp_yaw.hpp"
 #include "tukamukai/piece_assignment.hpp"
+#include "tukamukai/place_order.hpp"
 #include "tukamukai/solver.hpp"
 #include "tukamukai/tray_layout.hpp"
 
@@ -2140,7 +2142,44 @@ int main(int argc, char ** argv)
     const tukamukai::PieceCounts pieces = case_cells == 8 ?
       tukamukai::PieceCounts{{'O', 3}, {'J', 3}, {'I', 2}, {'T', 2}, {'S', 2}, {'Z', 2}, {'L', 2}} :
     tukamukai::PieceCounts{{'I', 1}, {'S', 1}, {'L', 2}};
-    const auto solution = tukamukai::solve(case_cells, case_cells, pieces);
+    auto solution = tukamukai::solve(case_cells, case_cells, pieces);
+    // ソルバーの出した順。決め打ちの置き場（tray_file なし）は、この順で種類を割り当てる
+    // （docs/real_robot.md の表・図と同じ並び。置く順番を変えても置き場の並びは変えない）
+    const auto solver_order = solution;
+    // 置く順番（#91）。walls_first：枠や置いたピースに両側から挟まれるすき間に入れる回数が
+    // 少なくなる順（角から詰める）。solver：ソルバーが出した順のまま
+    const std::string place_order =
+      node->get_parameter_or<std::string>("place_order", "walls_first");
+    if (solution && place_order == "walls_first") {
+      *solution = tukamukai::order_walls_first(case_cells, case_cells, *solution);
+    } else if (solution && place_order != "solver") {
+      RCLCPP_ERROR(
+        logger, "[fill] unknown place_order: %s (walls_first / solver)", place_order.c_str());
+      solution.reset();
+    }
+    if (solution) {
+      // 置く順番と、置くときに挟まれる軸の数（0〜2。2 は上下・左右とも挟まれて入れにくい）
+      std::set<tukamukai::Cell> occupied;
+      std::string text;
+      for (size_t i = 0; i < solution->size(); ++i) {
+        const auto & p = (*solution)[i];
+        const auto c = tukamukai::place_contact(case_cells, case_cells, occupied, p);
+        char line[160];
+        std::snprintf(
+          line, sizeof(line), "\n  %zu: %c cells", i + 1, p.kind);
+        text += line;
+        for (const auto & cell : p.cells) {
+          std::snprintf(line, sizeof(line), " (%d,%d)", cell.row, cell.col);
+          text += line;
+        }
+        std::snprintf(
+          line, sizeof(line), "  pinched %d, corner cells %d, contact %d",
+          c.pinched_axes, c.corner_cells, c.contact);
+        text += line;
+        occupied.insert(p.cells.begin(), p.cells.end());
+      }
+      RCLCPP_INFO(logger, "[fill] place order (%s):%s", place_order.c_str(), text.c_str());
+    }
     std::optional<std::vector<PickSpot>> spots;
     const bool use_camera = (piece_source == "camera");
     if (!solution) {
@@ -2151,9 +2190,10 @@ int main(int argc, char ** argv)
       std::vector<tukamukai::TraySpot> layout;
       if (tray_file.empty()) {
         const auto legacy = tray_spots(
-          solution->size(), tray_x, tray_y, tray_dx, tray_dy, tray_piece_deg);
+          solver_order->size(), tray_x, tray_y, tray_dx, tray_dy, tray_piece_deg);
         for (size_t i = 0; i < legacy.size(); ++i) {
-          layout.push_back({(*solution)[i].kind, legacy[i].x, legacy[i].y, legacy[i].piece_deg});
+          layout.push_back(
+            {(*solver_order)[i].kind, legacy[i].x, legacy[i].y, legacy[i].piece_deg});
         }
       } else {
         const auto loaded = read_tray_file(tray_file);
@@ -2162,9 +2202,22 @@ int main(int argc, char ** argv)
           ok = false;
         } else {layout = *loaded;}
       }
+      // 置き場は、ソルバーの出した順で同じ種類を割り当てる（config/tray_8x8.yaml は、この順で
+      // 左右の置き場や 180° 回した向きを決めている）。そのあと、置く順番（place_order）に並べ直す
+      std::vector<tukamukai::TraySpot> by_solver;
       std::vector<tukamukai::TraySpot> ordered;
       std::string assignment_error;
-      if (!ok || !tukamukai::assign_tray_spots(*solution, layout, ordered, assignment_error)) {
+      bool assigned = ok &&
+        tukamukai::assign_tray_spots(*solver_order, layout, by_solver, assignment_error);
+      if (assigned) {
+        for (const auto & p : *solution) {
+          for (size_t j = 0; j < solver_order->size(); ++j) {
+            if ((*solver_order)[j].cells == p.cells) {ordered.push_back(by_solver[j]);}
+          }
+        }
+        assigned = ordered.size() == solution->size();
+      }
+      if (!assigned) {
         if (ok) {
           RCLCPP_ERROR(logger, "[fill] tray piece counts do not match solution (%s)",
             assignment_error.c_str());
@@ -2187,8 +2240,18 @@ int main(int argc, char ** argv)
         } else {
           spots.emplace();
           for (size_t i = 0; i < ordered.size(); ++i) {
+            // ログの番号は、置き場の一覧（tray_file）の何番目か（置く順番を変えても同じ番号）
+            size_t number = i + 1;
+            for (size_t k = 0; k < layout.size(); ++k) {
+              if (layout[k].x == ordered[i].x && layout[k].y == ordered[i].y &&
+                layout[k].yaw_deg == ordered[i].yaw_deg)
+              {
+                number = k + 1;
+                break;
+              }
+            }
             spots->push_back({ordered[i].x, ordered[i].y, ordered[i].yaw_deg,
-                "tray " + std::to_string(i + 1)});
+                "tray " + std::to_string(number)});
           }
         }
       }
