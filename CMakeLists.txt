@@ -72,7 +72,7 @@ install(TARGETS solver_demo solver_viz pick_place_node
 install(DIRECTORY include/
   DESTINATION include)
 # Python のノード（ros2 run tukamukai piece_tf_node.py）
-install(PROGRAMS src/piece_tf_node.py src/case_dots.py src/camera_calib.py
+install(PROGRAMS src/piece_tf_node.py src/case_dots.py src/case_rim.py src/camera_calib.py
   src/camera_calib_math.py src/demo_view.py src/demo_board.py
   DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config
@@ -116,6 +116,7 @@ if(BUILD_TESTING)
   # Python の処理（ケースの黒い円の並び、src/case_dots.py）
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_case_dots test/test_case_dots.py)
+  ament_add_pytest_test(test_case_rim test/test_case_rim.py)
   ament_add_pytest_test(test_camera_calib_math test/test_camera_calib_math.py)
   ament_add_pytest_test(test_demo_board test/test_demo_board.py)
   ament_add_gtest(test_place_order test/test_place_order.cpp)
