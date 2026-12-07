@@ -24,10 +24,12 @@
 #include <cmath>
 #include <cstdio>
 #include <future>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <string>
 #include <thread>
 #include <utility>
@@ -46,6 +48,7 @@
 #include "tukamukai/grasp_yaw.hpp"
 #include "tukamukai/piece_assignment.hpp"
 #include "tukamukai/solver.hpp"
+#include "tukamukai/tray_layout.hpp"
 
 using MoveGroupInterface = moveit::planning_interface::MoveGroupInterface;
 
@@ -1267,6 +1270,25 @@ std::vector<PickSpot> tray_spots(
   return spots;
 }
 
+// tray_file の簡易 YAML（spots の各要素はインライン map）を読む。
+std::optional<std::vector<tukamukai::TraySpot>> read_tray_file(const std::string & path)
+{
+  std::ifstream input(path);
+  if (!input) {return std::nullopt;}
+  const std::regex item(
+    R"(\{\s*kind:\s*([A-Z]),\s*x:\s*([-+0-9.eE]+),\s*y:\s*([-+0-9.eE]+),\s*yaw_deg:\s*([-+0-9.eE]+)\s*\})");
+  std::vector<tukamukai::TraySpot> result;
+  std::string line;
+  while (std::getline(input, line)) {
+    std::smatch match;
+    if (std::regex_search(line, match, item)) {
+      result.push_back({match[1].str()[0], std::stod(match[2]), std::stod(match[3]),
+          std::stod(match[4])});
+    }
+  }
+  return result.empty() ? std::nullopt : std::optional<std::vector<tukamukai::TraySpot>>(result);
+}
+
 // 認識のノードが出す tf "piece_<種類>_<番号>"（base_link から見た取っ手の位置と向き）を読み、
 // 答えの各ピースに割り当てる。必要なピースがそろうまで wait_sec 秒待ち、そろわなければ空を返す。
 // 動いている途中の画像で作った古い結果を使わないよう、max_age_sec 秒より古い tf は使わない
@@ -1338,9 +1360,10 @@ std::optional<std::vector<PickSpot>> tf_spots(
 bool run_fill_4x4(
   PickAndPlace & robot, const rclcpp::Logger & logger, const tukamukai::CaseFrame & frame,
   const std::vector<tukamukai::Placement> & solution, const std::vector<PickSpot> & spots,
-  const bool require_turn, MotionConfig & c)
+  const bool require_turn, MotionConfig & c, const int case_cells)
 {
-  RCLCPP_INFO(logger, "[fill] solution:\n%s", tukamukai::render(4, 4, solution).c_str());
+  RCLCPP_INFO(logger, "[fill] solution:\n%s",
+    tukamukai::render(case_cells, case_cells, solution).c_str());
 
   std::vector<PieceMove> moves;
   std::vector<tukamukai::GraspYaw> yaws;
@@ -1421,7 +1444,8 @@ std::vector<tukamukai::DetectedPiece> wait_fresh_pieces(
 bool refine_from_above(
   PickAndPlace & robot, const rclcpp::Logger & logger, const rclcpp::Node::SharedPtr & node,
   const tf2_ros::Buffer & buffer, const tukamukai::CaseFrame & frame, const ObserveConfig & o,
-  const MotionConfig & c, const size_t piece_index, PieceMove & m, tukamukai::GraspYaw & yaw)
+  const MotionConfig & c, const size_t piece_index, PieceMove & m, tukamukai::GraspYaw & yaw,
+  const int case_cells)
 {
   const auto failed = [&](const char * reason) {
       if (c.refine_stop_on_fail) {
@@ -1443,7 +1467,9 @@ bool refine_from_above(
     const tukamukai::DetectedPiece * best = nullptr;
     double best_dist = o.refine_max_shift;
     for (const auto & d : detected) {
-      if (d.kind != m.kind || tukamukai::in_case(d.x, d.y, frame, 4, 4, o.case_margin)) {
+      if (d.kind != m.kind || tukamukai::in_case(d.x, d.y, frame, case_cells, case_cells,
+        o.case_margin))
+      {
         continue;
       }
       const double dist = std::hypot(d.x - m.pick_x, d.y - m.pick_y);
@@ -1488,9 +1514,10 @@ bool run_fill_4x4_observe(
   PickAndPlace & robot, const rclcpp::Logger & logger, const rclcpp::Node::SharedPtr & node,
   const tf2_ros::Buffer & buffer, const tukamukai::CaseFrame & frame,
   const std::vector<tukamukai::Placement> & solution, const ObserveConfig & o,
-  MotionConfig & c)
+  MotionConfig & c, const int case_cells)
 {
-  RCLCPP_INFO(logger, "[fill] solution:\n%s", tukamukai::render(4, 4, solution).c_str());
+  RCLCPP_INFO(logger, "[fill] solution:\n%s",
+    tukamukai::render(case_cells, case_cells, solution).c_str());
   for (size_t i = 0; i < solution.size(); ++i) {
     const auto & p = solution[i];
     RCLCPP_INFO(logger, "[fill] ===== piece %zu / %zu : %c =====", i + 1, solution.size(), p.kind);
@@ -1518,12 +1545,14 @@ bool run_fill_4x4_observe(
         // 同じ種類が 2 個以上あるとき（L）、手首が届く向きのものを選ぶ。番号だけで選ぶと、
         // 置く向きと 180° 違う L を選んで、手首が回りきらずに止まることがある
         const auto index =
-          tukamukai::choose_piece(detected, p.kind, frame, 4, 4, o.case_margin);
+          tukamukai::choose_piece(detected, p.kind, frame, case_cells, case_cells, o.case_margin);
         if (index) {
           chosen = detected[*index];
           const auto target = tukamukai::placement_in_robot(p, frame);
           for (const auto & d : detected) {
-            if (d.kind != p.kind || tukamukai::in_case(d.x, d.y, frame, 4, 4, o.case_margin)) {
+            if (d.kind != p.kind || tukamukai::in_case(d.x, d.y, frame, case_cells, case_cells,
+              o.case_margin))
+            {
               continue;
             }
             const PieceMove trial{
@@ -1554,7 +1583,8 @@ bool run_fill_4x4_observe(
         RCLCPP_ERROR(
           logger, "[fill]   seen: %s at (%.3f, %.3f) yaw %.0f%s", d.frame.c_str(), d.x, d.y,
           angles::to_degrees(d.yaw),
-          tukamukai::in_case(d.x, d.y, frame, 4, 4, o.case_margin) ? "  (in the case)" : "");
+          tukamukai::in_case(d.x, d.y, frame, case_cells, case_cells,
+          o.case_margin) ? "  (in the case)" : "");
       }
       return false;
     }
@@ -1571,7 +1601,7 @@ bool run_fill_4x4_observe(
         chosen->x, chosen->y, angles::to_degrees(chosen->yaw));
       return false;
     }
-    if (!refine_from_above(robot, logger, node, buffer, frame, o, c, i + 1, m, yaw)) {
+    if (!refine_from_above(robot, logger, node, buffer, frame, o, c, i + 1, m, yaw, case_cells)) {
       return false;
     }
     RCLCPP_INFO(
@@ -1770,6 +1800,10 @@ int main(int argc, char ** argv)
   const double case_x = node->get_parameter_or<double>("case_x", 0.22);
   const double case_y = node->get_parameter_or<double>("case_y", -0.04);
   const double case_yaw_deg = node->get_parameter_or<double>("case_yaw_deg", 0.0);
+  const int case_cells = static_cast<int>(node->get_parameter_or<int64_t>("case_cells", 4));
+  const double case_wall = node->get_parameter_or<double>("case_wall", 0.0);
+  const double max_reach = node->get_parameter_or<double>("max_reach", 0.0);
+  const std::string tray_file = node->get_parameter_or<std::string>("tray_file", "");
   // fill_4x4：置き場（ピースが待っている位置。取っ手の位置）
   const double tray_x = node->get_parameter_or<double>("tray_x", 0.20);
   const double tray_y = node->get_parameter_or<double>("tray_y", 0.12);
@@ -1855,7 +1889,7 @@ int main(int argc, char ** argv)
   const HandPose PICK{
     node->get_parameter_or<double>("pick_x", 0.25),
     node->get_parameter_or<double>("pick_y", 0.0),
-    node->get_parameter_or<double>("pick_z", 0.103),
+    node->get_parameter_or<double>("pick_z", 0.106),
     -180.0, 0.0,
     node->get_parameter_or<double>("pick_yaw", -90.0)};
 
@@ -1871,6 +1905,66 @@ int main(int argc, char ** argv)
     node->get_parameter_or<double>("grasp_check_min_deg", 0.0),
     comp_stop_on_fail,
     node->get_parameter_or<bool>("refine_stop_on_fail", true)};
+
+  // fill の個数・半径は home 動作より前に検査し、不正な配置では腕を動かさない。
+  if (mode == "fill_4x4") {
+    if (case_cells != 4 && case_cells != 8) {
+      RCLCPP_ERROR(logger, "[fill] case_cells must be 4 or 8");
+      rclcpp::shutdown();
+      spin_thread.join();
+      return 1;
+    }
+    const tukamukai::PieceCounts pieces = case_cells == 8 ?
+      tukamukai::PieceCounts{{'O', 3}, {'J', 3}, {'I', 2}, {'T', 2}, {'S', 2}, {'Z', 2}, {'L', 2}} :
+    tukamukai::PieceCounts{{'I', 1}, {'S', 1}, {'L', 2}};
+    const auto preflight_solution = tukamukai::solve(case_cells, case_cells, pieces);
+    if (!preflight_solution) {
+      RCLCPP_ERROR(logger, "[fill] no solution for %d x %d", case_cells, case_cells);
+      rclcpp::shutdown(); spin_thread.join(); return 1;
+    }
+    const double yaw = angles::from_degrees(case_yaw_deg);
+    const tukamukai::CaseFrame frame{
+      case_x + case_wall * (std::cos(yaw) - std::sin(yaw)),
+      case_y + case_wall * (std::sin(yaw) + std::cos(yaw)), 0.0, yaw,
+      tukamukai::kDefaultCellSize};
+    std::vector<std::pair<double, double>> points;
+    if (piece_source == "tray") {
+      std::vector<tukamukai::TraySpot> layout;
+      if (tray_file.empty()) {
+        const auto old = tray_spots(
+          preflight_solution->size(), tray_x, tray_y, tray_dx, tray_dy, tray_piece_deg);
+        for (size_t i = 0; i < old.size(); ++i) {
+          layout.push_back({(*preflight_solution)[i].kind, old[i].x, old[i].y, old[i].piece_deg});
+        }
+      } else {
+        const auto loaded = read_tray_file(tray_file);
+        if (!loaded) {
+          RCLCPP_ERROR(logger, "[fill] could not read tray_file: %s", tray_file.c_str());
+          rclcpp::shutdown(); spin_thread.join(); return 1;
+        }
+        layout = *loaded;
+      }
+      std::vector<tukamukai::TraySpot> ordered;
+      std::string error;
+      if (!tukamukai::assign_tray_spots(*preflight_solution, layout, ordered, error)) {
+        RCLCPP_ERROR(logger, "[fill] tray piece counts do not match solution (%s)", error.c_str());
+        rclcpp::shutdown(); spin_thread.join(); return 1;
+      }
+      for (const auto & spot : ordered) {
+        points.emplace_back(spot.x, spot.y);
+      }
+    }
+    for (const auto & placement : *preflight_solution) {
+      const auto target = tukamukai::placement_in_robot(placement, frame);
+      points.emplace_back(target.x, target.y);
+    }
+    if (max_reach > 0.0 && !tukamukai::all_within_reach(points, max_reach)) {
+      RCLCPP_ERROR(logger,
+        "[fill] a tray or placement handle exceeds max_reach %.3f m. Nothing moved.",
+        max_reach);
+      rclcpp::shutdown(); spin_thread.join(); return 1;
+    }
+  }
 
   // lift_place モードは、今の姿勢とグリッパのまま始める（home に戻らない）
   const bool keep_start = (mode == "lift_place");
@@ -1950,9 +2044,16 @@ int main(int argc, char ** argv)
     ok = run_pick_move(controller, logger, m, c);
     keep_gripper = true;  // 終わったら home に戻り、グリッパは開いたままにする
   } else if (mode == "fill_4x4") {
+    const double case_yaw = angles::from_degrees(case_yaw_deg);
+    const double cs = std::cos(case_yaw);
+    const double sn = std::sin(case_yaw);
     const tukamukai::CaseFrame frame{
-      case_x, case_y, 0.0, angles::from_degrees(case_yaw_deg), tukamukai::kDefaultCellSize};
-    const auto solution = tukamukai::solve(4, 4, {{'I', 1}, {'S', 1}, {'L', 2}});
+      case_x + case_wall * (cs - sn), case_y + case_wall * (sn + cs), 0.0, case_yaw,
+      tukamukai::kDefaultCellSize};
+    const tukamukai::PieceCounts pieces = case_cells == 8 ?
+      tukamukai::PieceCounts{{'O', 3}, {'J', 3}, {'I', 2}, {'T', 2}, {'S', 2}, {'Z', 2}, {'L', 2}} :
+    tukamukai::PieceCounts{{'I', 1}, {'S', 1}, {'L', 2}};
+    const auto solution = tukamukai::solve(case_cells, case_cells, pieces);
     std::optional<std::vector<PickSpot>> spots;
     const bool use_camera = (piece_source == "camera");
     if (!solution) {
@@ -1960,7 +2061,50 @@ int main(int argc, char ** argv)
     } else if (use_camera) {
       // 1 個ごとに撮影姿勢で撮り直す（下の run_fill_4x4_observe）
     } else if (piece_source == "tray") {
-      spots = tray_spots(solution->size(), tray_x, tray_y, tray_dx, tray_dy, tray_piece_deg);
+      std::vector<tukamukai::TraySpot> layout;
+      if (tray_file.empty()) {
+        const auto legacy = tray_spots(
+          solution->size(), tray_x, tray_y, tray_dx, tray_dy, tray_piece_deg);
+        for (size_t i = 0; i < legacy.size(); ++i) {
+          layout.push_back({(*solution)[i].kind, legacy[i].x, legacy[i].y, legacy[i].piece_deg});
+        }
+      } else {
+        const auto loaded = read_tray_file(tray_file);
+        if (!loaded) {
+          RCLCPP_ERROR(logger, "[fill] could not read tray_file: %s", tray_file.c_str());
+          ok = false;
+        } else {layout = *loaded;}
+      }
+      std::vector<tukamukai::TraySpot> ordered;
+      std::string assignment_error;
+      if (!ok || !tukamukai::assign_tray_spots(*solution, layout, ordered, assignment_error)) {
+        if (ok) {
+          RCLCPP_ERROR(logger, "[fill] tray piece counts do not match solution (%s)",
+            assignment_error.c_str());
+        }
+        spots = std::nullopt;
+      } else {
+        std::vector<std::pair<double, double>> points;
+        for (const auto & p : ordered) {
+          points.emplace_back(p.x, p.y);
+        }
+        for (const auto & p : *solution) {
+          const auto target = tukamukai::placement_in_robot(p, frame);
+          points.emplace_back(target.x, target.y);
+        }
+        if (max_reach > 0.0 && !tukamukai::all_within_reach(points, max_reach)) {
+          RCLCPP_ERROR(logger,
+            "[fill] a tray or placement handle exceeds max_reach %.3f m. Nothing moved.",
+            max_reach);
+          spots = std::nullopt;
+        } else {
+          spots.emplace();
+          for (size_t i = 0; i < ordered.size(); ++i) {
+            spots->push_back({ordered[i].x, ordered[i].y, ordered[i].yaw_deg,
+                "tray " + std::to_string(i + 1)});
+          }
+        }
+      }
     } else if (piece_source == "tf") {
       spots = tf_spots(
         node, *tf_buffer, *solution, "base_link", tf_wait_sec, tf_max_age_sec, logger);
@@ -1970,10 +2114,11 @@ int main(int argc, char ** argv)
     }
     if (use_camera) {
       ok = solution.has_value() && run_fill_4x4_observe(
-        controller, logger, node, *tf_buffer, frame, *solution, observe_cfg, motion);
+        controller, logger, node, *tf_buffer, frame, *solution, observe_cfg, motion, case_cells);
     } else {
       ok = spots.has_value() &&
-        run_fill_4x4(controller, logger, frame, *solution, *spots, piece_source == "tray", motion);
+        run_fill_4x4(controller, logger, frame, *solution, *spots, piece_source == "tray", motion,
+          case_cells);
     }
     keep_gripper = true;
   } else if (keep_start) {

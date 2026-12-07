@@ -92,7 +92,7 @@ ros2 bag play ~/realsense_experiment/d435_recording --loop
 別のターミナルで以下を実行してください。
 ```
 nano ~/realsense_ws/src/realsense_image_viewer/realsense_image_viewer/color_object_detector.py
-//color_object_detector.pyという名前のファイルです。中身はきちんと保存してください。
+#color_object_detector.pyという名前のファイルです。中身はきちんと保存してください。
 source /opt/ros/jazzy/setup.bash
 colcon build --packages-select realsense_image_viewer
 ```
@@ -102,7 +102,7 @@ colcon build --packages-select realsense_image_viewer
 cd realsense_bags
 source /opt/ros/jazzy/setup.bash
 source ~/realsense_ws/install/setup.bash
-//ターミナルを新しく開いたときには上の3つのコマンドが必要ですが、既に１度実行後には必要ありません。下のコマンドを実行してください。
+#ターミナルを新しく開いたときには上の3つのコマンドが必要ですが、既に１度実行後には必要ありません。下のコマンドを実行してください。
 ros2 run realsense_image_viewer color_object_detector
 ```
 繰り返し行う場合は、録画データを裏で再生させつつ以下の手順を繰り返すことになります。  

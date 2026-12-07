@@ -52,7 +52,7 @@ FILL_ARGS = {
     'comp_stop_on_fail': (
         'true', 'pick_move / fill_4x4: stop if compensation fails or exceeds a limit',
     ),
-    'pick_z': ('0.103', 'hand height [m] when grasping'),
+    'pick_z': ('0.106', 'hand height [m] when grasping'),
     'fill_release_dz': ('0.007', 'fill_4x4 mode: release this much [m] above pick_z'),
     'hand_offset_deg': (
         '0.0', 'hand yaw - piece yaw [deg] (0: fingers across the handle thickness)',
@@ -63,6 +63,7 @@ FILL_ARGS = {
         '(+ = fingertip to the front)',
     ),
     'comp_max_mm': ('15.0', 'pick_move mode: max total correction [mm] (safety)'),
+    'comp_max_iter': ('2', 'pick_move mode: max number of correction moves'),
     'comp_max_tilt_deg': ('6.0', 'max total tilt correction [deg] (safety)'),
     'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', 'y [m] of the case corner'),
