@@ -66,6 +66,11 @@ NODE_ARGS = {
     'case_x': ('0.22', float, 'fill_4x4 mode: x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', float, 'fill_4x4 mode: y [m] of the case corner'),
     'case_yaw_deg': ('0.0', float, 'fill_4x4 mode: case yaw [deg]'),
+    'calib_x': ('0.26', float, 'camera_calib mode: hand x [m] above the case center'),
+    'calib_y': ('0.0', float, 'camera_calib mode: hand y [m] above the case center'),
+    'calib_z': ('0.30', float, 'camera_calib mode: hand height [m]'),
+    'calib_yaws_deg': ('-90,0,90,180', str, 'camera_calib mode: hand yaws [deg] to stop at'),
+    'calib_hold_sec': ('5.0', float, 'camera_calib mode: stay at each yaw [s]'),
     'case_source': (
         'fixed', str, 'fill_4x4 (camera): fixed = case_x / case_y / case_yaw_deg, '
         'camera = look at the black dots of the case from the show pose first '

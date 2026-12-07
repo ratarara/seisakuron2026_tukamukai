@@ -17,6 +17,7 @@
 #   ピースを置くと円が隠れるので、ケースが空のうちに見る
 
 from collections import deque
+import json
 import math
 
 from case_dots import find_dark_dots, fit_dot_grid
@@ -28,6 +29,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformListener
 
 # 色の範囲（HSV、OpenCV の H は 0〜179）。perception/scripts/colorecog（堀さん）と同じ
@@ -154,7 +156,8 @@ class PieceTfNode(Node):
         self.case_detect = self.declare_parameter('case_detect', True).value
         self.case_cells = self.declare_parameter('case_cells', 4).value
         self.case_cell = self.declare_parameter('case_cell_m', 0.020).value
-        self.case_mark_z = self.declare_parameter('case_mark_z', 0.003).value
+        # 円の面（すり鉢の底）は机から 10 mm（2026-11-30 に定規で測った。#94）
+        self.case_mark_z = self.declare_parameter('case_mark_z', 0.010).value
         self.case_yaw_ref = math.radians(self.declare_parameter('case_yaw_deg', 0.0).value)
 
         self.bridge = CvBridge()
@@ -164,6 +167,9 @@ class PieceTfNode(Node):
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.tf_broadcaster = TransformBroadcaster(self)
         self.image_pub = self.create_publisher(Image, '~/image', 1)
+        # ケースを測った値（JSON）。カメラの取り付け位置の校正（camera_calib.py）が使う
+        self.case_pub = self.create_publisher(String, '~/case', 10)
+        self.image_frame = ''
         self.create_subscription(CameraInfo, self.info_topic, self.on_info, 1)
         self.create_subscription(Image, self.image_topic, self.on_image, 1)
         self.get_logger().info(
@@ -235,6 +241,7 @@ class PieceTfNode(Node):
                 tr, rot = t.transform.translation, t.transform.rotation
                 camera = (np.array([tr.x, tr.y, tr.z]), (rot.x, rot.y, rot.z, rot.w))
 
+        self.image_frame = msg.header.frame_id
         bgr = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
         pieces = self.detect(bgr)
 
@@ -331,6 +338,17 @@ class PieceTfNode(Node):
                 throttle_duration_sec=5.0)
         if still:
             self.send_tf(stamp, 'tukamukai_case', [corner[0], corner[1]], yaw, z=0.0)
+            center = corner + rot @ np.array([n * c / 2, n * c / 2])
+            self.case_pub.publish(String(data=json.dumps({
+                'stamp': Time.from_msg(stamp).nanoseconds * 1e-9,
+                'frame_id': self.image_frame,
+                'corner': [float(corner[0]), float(corner[1])],
+                'center': [float(center[0]), float(center[1])],
+                'yaw': float(yaw), 'pitch': float(r['pitch']), 'cell': float(self.case_cell),
+                'rms': float(r['rms']), 'used': int(r['used']),
+                'camera': [float(v) for v in camera[0]], 'mark_z': float(self.case_mark_z),
+                'height_tf': float(height_tf), 'height_case': float(height_case),
+            })))
 
     def project(self, camera, px, py, z):
         """画像上の点 [px] を通る視線と、高さ z [m] の水平面との交点（base_link）."""

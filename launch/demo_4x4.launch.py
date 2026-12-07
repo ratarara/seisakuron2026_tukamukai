@@ -31,7 +31,7 @@ RECOGNIZER_ARGS = {
     'image_topic': ('/camera/color/image_raw', 'color image topic'),
     'plane_z': ('0.005', 'height [m] of the top of the pieces (from base_link)'),
     'case_cells': ('4', 'cells per side of the case (4 or 8)'),
-    'case_mark_z': ('0.003', 'height [m] of the black dots in the case (from base_link)'),
+    'case_mark_z': ('0.010', 'height [m] of the black dots in the case (from base_link)'),
 }
 
 # fill_4x4 に渡すもの

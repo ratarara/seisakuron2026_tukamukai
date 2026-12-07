@@ -231,7 +231,7 @@ ros2 launch tukamukai pick_place.launch.py mode:=fill_4x4 piece_source:=tf step_
 | `case_detect` | true | ケースの黒い円を探して tf `tukamukai_case` を出す（下の「ケースをカメラで見つける」） |
 | `case_cells` | 4 | ケースの 1 辺のマスの数（4×4 なら 4、8×8 なら 8） |
 | `case_cell_m` | 0.020 | 1 マスの大きさ [m] |
-| `case_mark_z` | 0.003 | 黒い円の面（すり鉢の底）の高さ [m]（base_link から） |
+| `case_mark_z` | 0.010 | 黒い円の面（すり鉢の底）の高さ [m]（base_link から。11/30 に定規で 10 mm） |
 | `case_yaw_deg` | 0.0 | ケースの向きの目安 [deg]。90° 回して置いても同じマスになるので、これに近い向きを選ぶ |
 
 **確かめたこと（Mock）**：録画（2026-10-26）を流し、仮のカメラの位置（前 25 cm・高さ 35 cm から真下）と D435 の標準的なカメラの情報を与えて、`fill_4x4`（`piece_source:=tf`）で 4 ピースとも最後まで通った。実機ではまだ試していない。
@@ -282,7 +282,7 @@ ros2 launch tukamukai demo_4x4.launch.py
 | `plane_z` | 0.005 | ピースの上面の高さ [m] |
 | `case_x` `case_y` `case_yaw_deg` | 0.22, -0.04, 0 | ケースの角の位置と向き |
 | `case_source` | fixed | camera にすると、始めにカメラでケースを見つけ、その位置に置く（下） |
-| `case_cells` `case_mark_z` | 4, 0.003 | ケースのマスの数、黒い円の面の高さ [m]（認識のノードに渡す） |
+| `case_cells` `case_mark_z` | 4, 0.010 | ケースのマスの数、黒い円の面の高さ [m]（認識のノードに渡す） |
 
 ピースが見つからずに止まったときは、最後に見えていたピースの一覧（位置と、ケースの中とみなしたか）が表示されます。
 
@@ -307,6 +307,36 @@ ros2 launch tukamukai demo_4x4.launch.py case_source:=camera
 - tf `tukamukai_case`：マス (0, 0) の外側の角（x・y が最小のマス）、向きはケースの x 軸（行の向き）。`fill_4x4` の決め打ちの `case_x` `case_y` `case_yaw_deg` と同じ意味
 
 **確かめたこと（2026-11-30）**：ケースの写真 2 枚（4×4・8×8）で、格子がすり鉢にそろった（円 8/8 個・32/32 個）。Mock で、ずらしたケースの tf を出して `fill_4x4` を動かし、置く位置がそのケースに移って最後まで通った。**実機のカメラではまだ試していない。**
+
+#### カメラの取り付け位置の校正（`camera_calib.launch.py`）
+
+認識したピースの位置がずれるときは、まずカメラの取り付け位置（`camera_d415.launch.py` の `mount_x` `mount_y` `mount_z`：ハンドから見たカメラの底のねじの位置）を校正します。定規は使いません。
+
+**なぜ**：取り付け位置のずれは手の向きと一緒に回るので、撮影姿勢 A で合わせても、手の向きが違う真上での撮り直し（refine）ではずれる向きが変わります。11/16 と 11/30 は定規で合わせようとしたが、定規の基準のずれ（約 7 cm）もあって、値が 7 cm も違う 2 通りになった。11/30 にはケースの円から、tf のカメラが約 1 cm 高いこともわかった（PR #94）。
+
+**しくみ**：ケース（黒い円の模様、マスの間隔 20 mm）を机に置いたまま、真上で手の向きを変えて撮ります。ケースは動かないので、取り付け位置が正しければ毎回同じ位置に見えるはず。ずれていると、見える位置が手の向きと一緒に回ります。手の向き 2 通り以上の結果から、横のずれを最小二乗で求めます（`src/camera_calib_math.py`）。高さのずれは、円の間隔とマスの間隔の比から求めます。
+
+```bash
+# ターミナル1：アーム
+ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0
+# ターミナル2：カメラ（今の mount_* のまま。D435 なら camera:=d435）
+ros2 launch tukamukai camera_d415.launch.py camera:=d435
+# ターミナル3：校正（ケースは空にして、中心を手の真下あたりに置く）
+ros2 launch tukamukai camera_calib.launch.py calib_x:=0.26 calib_y:=0.0
+```
+
+1. 腕がケースの真上（`calib_x` `calib_y`、高さ `calib_z` = 0.30）で、手の向きを −90°・0°・90°・180°（`calib_yaws_deg`）に変えて 5 秒ずつ止まる。届かない向きは飛ばす（Mock では 0° が届かなかった。3 つで足りる）
+2. ターミナル3 に、手の向きごとに見えたケースの中心と、`[calib] ... mount offset ... dx ..., dy ..., dz ... mm` が出て、最後に
+   `[calib] now mount_x ... -> try: mount_x:=... mount_y:=... mount_z:=...`
+   と出る
+3. ターミナル2 を止め、出た値を付けてカメラを起動し直す：`ros2 launch tukamukai camera_d415.launch.py camera:=d435 mount_x:=... mount_y:=... mount_z:=...`
+4. もう一度 `camera_calib.launch.py` を動かして、ずれ（dx・dy・dz）が 1〜2 mm 以下になれば終わり。ならなければ 3 をくり返す
+5. 決まった値を `launch/camera_d415.launch.py` の `mount_*` の既定値にする（同じマウンタなら D415・D435 で共通）
+
+- 確認用の画像で、4 つの向きのどれでもケースが見つかっている（`case ... dots 8/8`）ことを見る。見つからない向きがあれば、ケースを手の真下に寄せる
+- 結果の `residual xy max` は、求めた値で説明しきれない残り。数 mm 以上なら、腕のたわみが向きで変わっているか、ケースが途中で動いた
+- カメラの傾きのずれも、同じ高さなら横のずれと同じに見えるので、求めた mount に含まれる。撮影姿勢と大きく違う高さで校正しない（`calib_z` は撮影姿勢と同じ 0.30）
+- 計算は Mock で、取り付け位置をわざと (12, −20, 8) mm ずらした見え方を作って、ぴったり当てられることを確かめた（テストは `test/test_camera_calib_math.py`）。**実機ではまだ**
 
 ## 5. 終了する
 
