@@ -1,0 +1,22 @@
+# 8×8 の置き場（取っ手の位置 [m]、base_link）。docs/fill_8x8_layout.md
+# 同じ種類は上から順に、ソルバーの解の順に割り当てられる。
+# 今の解に合わせて、ケースの左に置くピースは左（y > 0）、右に置くピースは右（y < 0）の置き場にした
+# （土台の前を横切って運ぶと、上腕のねじりの制限で止まる）。
+# yaw_deg 180：置く向きが 180° 違うピース（手首は 180° 回らないので、置き場で先に回しておく）
+spots:
+  - {kind: I, x: 0.215, y: -0.204, yaw_deg: 0}
+  - {kind: I, x: 0.215, y: 0.204, yaw_deg: 0}
+  - {kind: O, x: 0.11, y: -0.124, yaw_deg: 0}
+  - {kind: O, x: 0.11, y: 0.124, yaw_deg: 0}
+  - {kind: O, x: 0.16, y: -0.124, yaw_deg: 0}
+  - {kind: T, x: 0.07, y: 0.194, yaw_deg: 0}
+  - {kind: T, x: 0.13, y: 0.194, yaw_deg: 180}
+  - {kind: Z, x: 0.175, y: 0.194, yaw_deg: 0}
+  - {kind: Z, x: 0.26, y: 0.124, yaw_deg: 0}
+  - {kind: S, x: 0.16, y: 0.124, yaw_deg: 0}
+  - {kind: S, x: 0.21, y: 0.124, yaw_deg: 0}
+  - {kind: L, x: 0.07, y: -0.194, yaw_deg: 0}
+  - {kind: L, x: 0.265, y: -0.124, yaw_deg: 0}
+  - {kind: J, x: 0.205, y: -0.124, yaw_deg: 180}
+  - {kind: J, x: 0.17, y: -0.194, yaw_deg: 0}
+  - {kind: J, x: 0.12, y: -0.194, yaw_deg: 0}

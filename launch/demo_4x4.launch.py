@@ -5,7 +5,8 @@
 #
 # 起動するもの：
 #   1. 認識のノード piece_tf_node.py（tf piece_<種類>_<番号> を出す）
-#   2. 確認用の画像（rqt_image_view /piece_tf_node/image）。view:=false で出さない
+#   2. デモの画面（demo_view.py）：認識した画像と、ソルバーの解・今何個目かを並べた画像を
+#      rqt_image_view /demo_view/image で見せる（#35）。view:=false で出さない
 #   3. fill_4x4（piece_source:=camera）：1 個ごとに
 #      「撮影姿勢 A へ動く → 止まってから撮った画像で、次に置く種類のピースを探す → つかんで置く」
 #      を繰り返し、最後に撮影姿勢 B でケースを見せてから、ホーム姿勢に戻る
@@ -30,13 +31,15 @@ from launch_ros.parameter_descriptions import ParameterValue
 RECOGNIZER_ARGS = {
     'image_topic': ('/camera/color/image_raw', 'color image topic'),
     'plane_z': ('0.005', 'height [m] of the top of the pieces (from base_link)'),
+    'case_cells': ('4', 'cells per side of the case (4 or 8)'),
+    'case_mark_z': ('0.010', 'height [m] of the black dots in the case (from base_link)'),
 }
 
 # fill_4x4 に渡すもの
 FILL_ARGS = {
     'step_by_step': ('false', 'true: confirm each motion with Enter (opens xterm)'),
     'speed_scale': ('0.3', 'speed scale 0.0-1.0'),
-    'observe_x': ('0.24', 'hand x [m] to look at the pieces (pose A)'),
+    'observe_x': ('0.30', 'hand x [m] to look at the pieces (pose A)'),
     'observe_y': ('0.17', 'hand y [m] to look at the pieces (pose A)'),
     'observe_z': ('0.30', 'hand height [m] to look at the pieces (pose A)'),
     'show_x': ('0.31', 'hand x [m] to show the case at the end (pose B)'),
@@ -52,7 +55,19 @@ FILL_ARGS = {
     'comp_stop_on_fail': (
         'true', 'pick_move / fill_4x4: stop if compensation fails or exceeds a limit',
     ),
-    'pick_z': ('0.109', 'hand height [m] when grasping'),
+    'pick_z': ('0.106', 'hand height [m] when grasping'),
+    'fill_release_dz': ('0.007', 'fill_4x4 mode: release this much [m] above pick_z'),
+    'hand_offset_deg': (
+        '0.0', 'hand yaw - piece yaw [deg] (0: fingers across the handle thickness)',
+    ),
+    'grasp_tilt_front_deg': (
+        '-1.5',
+        'pick_move / fill_4x4: target hand tilt [deg] when going down to grasp '
+        '(+ = fingertip to the front)',
+    ),
+    'comp_max_mm': ('15.0', 'pick_move mode: max total correction [mm] (safety)'),
+    'comp_max_iter': ('2', 'pick_move mode: max number of correction moves'),
+    'comp_max_tilt_deg': ('6.0', 'max total tilt correction [deg] (safety)'),
     'lift_speed': ('0.02', 'straight-line speed near the piece (go down, put down) [m/s]'),
     'carry_speed': (
         '0.0', 'straight-line speed away from the piece (lift, move sideways, move away) '
@@ -61,6 +76,10 @@ FILL_ARGS = {
     'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),
+    'case_source': (
+        'fixed', 'fixed = case_x / case_y, camera = find the black dots of the case first',
+    ),
+    'place_order': ('walls_first', 'walls_first = from a corner, solver = solver order'),
 }
 
 # 置き方の表示だけに使う
@@ -101,6 +120,12 @@ def layout_message(context):
         f'ケース：マス (0, 0) の外側の角を ({cx:.3f}, {cy:.3f})。'
         f'マスは x {cx:.3f}〜{cx + size:.3f}、y {cy:.3f}〜{cy + size:.3f}',
         f'        定規なら {ruler(cx, cy)}',
+    ]
+    if LaunchConfiguration('case_source').perform(context) == 'camera':
+        lines.append(
+            '        （case_source:=camera：始めに撮影姿勢 B でケースの黒い円を見て、'
+            'その位置に置く。上の位置は目安。ケースは空にしておく）')
+    lines += [
         'ピース（取っ手の中心、向きは自由）：',
     ]
     for name, x, y in PIECE_SPOTS:
@@ -131,18 +156,32 @@ def generate_launch_description():
         parameters=[{
             'image_topic': LaunchConfiguration('image_topic'),
             'plane_z': ParameterValue(LaunchConfiguration('plane_z'), value_type=float),
+            'case_cells': ParameterValue(LaunchConfiguration('case_cells'), value_type=int),
+            'case_mark_z': ParameterValue(LaunchConfiguration('case_mark_z'), value_type=float),
+            'case_yaw_deg': ParameterValue(
+                LaunchConfiguration('case_yaw_deg'), value_type=float),
         }],
+    )
+
+    # 認識した画像と、fill_4x4 の解（/tukamukai/plan）を並べた画面
+    demo_view = Node(
+        package='tukamukai',
+        executable='demo_view.py',
+        name='demo_view',
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('view')),
     )
 
     viewer = Node(
         package='rqt_image_view',
         executable='rqt_image_view',
-        arguments=['/piece_tf_node/image'],
+        arguments=['/demo_view/image'],
         condition=IfCondition(LaunchConfiguration('view')),
     )
 
     fill_args = {'mode': 'fill_4x4', 'piece_source': 'camera'}
     fill_args.update({name: LaunchConfiguration(name) for name in FILL_ARGS})
+    fill_args['case_cells'] = LaunchConfiguration('case_cells')  # 認識のノードと同じ盤の大きさ
     fill = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(
@@ -155,6 +194,7 @@ def generate_launch_description():
     return LaunchDescription(args + [
         OpaqueFunction(function=layout_message),
         recognizer,
+        demo_view,
         viewer,
         TimerAction(period=2.0, actions=[fill]),
     ])
