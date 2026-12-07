@@ -65,6 +65,7 @@ FILL_ARGS = {
         '(+ = fingertip to the front)',
     ),
     'comp_max_mm': ('15.0', 'pick_move mode: max total correction [mm] (safety)'),
+    'comp_max_iter': ('2', 'pick_move mode: max number of correction moves'),
     'comp_max_tilt_deg': ('6.0', 'max total tilt correction [deg] (safety)'),
     'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', 'y [m] of the case corner'),
@@ -164,6 +165,7 @@ def generate_launch_description():
 
     fill_args = {'mode': 'fill_4x4', 'piece_source': 'camera'}
     fill_args.update({name: LaunchConfiguration(name) for name in FILL_ARGS})
+    fill_args['case_cells'] = LaunchConfiguration('case_cells')  # 認識のノードと同じ盤の大きさ
     fill = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(
