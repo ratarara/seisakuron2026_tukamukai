@@ -1777,7 +1777,7 @@ int main(int argc, char ** argv)
   // fill_4x4（piece_source:=camera）：撮影姿勢 A（置き場を見る）と B（ケースを見せる）。
   // 手を真下に向けた姿勢。2026-11-02 に、写る範囲と届くかを Mock で確かめた値（docs/real_robot.md）
   const ObserveConfig observe_cfg{
-    {node->get_parameter_or<double>("observe_x", 0.24),
+    {node->get_parameter_or<double>("observe_x", 0.30),
       node->get_parameter_or<double>("observe_y", 0.17),
       node->get_parameter_or<double>("observe_z", 0.30), -180.0, 0.0,
       node->get_parameter_or<double>("observe_yaw", -90.0)},
@@ -1850,7 +1850,7 @@ int main(int argc, char ** argv)
   const HandPose PICK{
     node->get_parameter_or<double>("pick_x", 0.25),
     node->get_parameter_or<double>("pick_y", 0.0),
-    node->get_parameter_or<double>("pick_z", 0.089),
+    node->get_parameter_or<double>("pick_z", 0.106),
     -180.0, 0.0,
     node->get_parameter_or<double>("pick_yaw", -90.0)};
 
