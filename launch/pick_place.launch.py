@@ -32,7 +32,7 @@ NODE_ARGS = {
     'place_z': ('0.13', float, 'hand height [m] when placing'),
     'pick_x': ('0.25', float, 'single / pick_move mode: hand x [m] when picking'),
     'pick_y': ('0.0', float, 'single / pick_move mode: hand y [m] when picking'),
-    'pick_z': ('0.109', float, 'single / pick_move mode: hand height [m] when picking'),
+    'pick_z': ('0.106', float, 'single / pick_move mode: hand height [m] when picking'),
     'pick_yaw': ('-90.0', float, 'single / pick_move mode: hand yaw [deg] when picking'),
     'lift_z': ('0.3', float, 'hand height [m] when moving above the pieces'),
     'gripper_open_deg': ('20.0', float, 'gripper angle [deg] when open (0 = closed)'),
@@ -71,11 +71,16 @@ NODE_ARGS = {
         'camera = look at the black dots of the case from the show pose first '
         '(tf tukamukai_case from piece_tf_node.py)',
     ),
+    'case_cells': ('4', int, 'fill_4x4 mode: board width and height in cells'),
+    'case_wall': ('0.0', float, 'fill_4x4 mode: inset from the outside corner to cell (0, 0) [m]'),
+    'max_reach': ('0.0', float, 'fill_4x4: max radius [m] from base_link (0 = no check)'),
     'tray_x': ('0.20', float, 'fill_4x4 mode: x [m] of the first waiting piece (handle)'),
     'tray_y': ('0.12', float, 'fill_4x4 mode: y [m] of the first waiting piece (handle)'),
     'tray_dx': ('0.08', float, 'fill_4x4 mode: spacing [m] of the waiting pieces along x'),
     'tray_dy': ('0.09', float, 'fill_4x4 mode: spacing [m] of the waiting pieces along y'),
     'tray_piece_deg': ('0.0', float, 'fill_4x4 mode: yaw [deg] of the waiting pieces'),
+    'tray_file': (
+        '', str, 'fill_4x4 mode: YAML list of fixed tray spots (empty = legacy 2x2 grid)'),
     'piece_source': (
         'tray', str,
         'fill_4x4 mode: tray = fixed waiting positions, '
@@ -83,7 +88,7 @@ NODE_ARGS = {
     ),
     'tf_wait_sec': ('5.0', float, 'fill_4x4 mode (tf): wait this long [s] for all pieces'),
     'tf_max_age_sec': ('5.0', float, 'fill_4x4 mode (tf): ignore tf older than this [s]'),
-    'observe_x': ('0.24', float, 'fill_4x4 (camera): hand x [m] to look at the pieces'),
+    'observe_x': ('0.30', float, 'fill_4x4 (camera): hand x [m] to look at the pieces'),
     'observe_y': ('0.17', float, 'fill_4x4 (camera): hand y [m] to look at the pieces'),
     'observe_z': ('0.30', float, 'fill_4x4 (camera): hand height [m] to look at the pieces'),
     'observe_yaw': ('-90.0', float, 'fill_4x4 (camera): hand yaw [deg] to look at the pieces'),
