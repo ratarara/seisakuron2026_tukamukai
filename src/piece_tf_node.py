@@ -161,7 +161,7 @@ class PieceTfNode(Node):
         self.case_yaw_ref = math.radians(self.declare_parameter('case_yaw_deg', 0.0).value)
         # 枠の上の面の 2 辺（手前と右）が黒い（2026-12-07）。黒い 2 辺が交わる角がマス (0, 0) の角。
         # 枠の外側の角から格子の角までの距離 [m]、枠の上の面の幅 [m]、枠の上の面の高さ [m]。
-        # 負の値なら盤の大きさで決める（8×8 は CAD の値 hardware/case/8x8_case.md、4×4 は仮の値）
+        # 負の値なら盤の大きさで決める（8×8 は外形 168・黒い帯 3 mm を 12/7 に実物で確認、4×4 は仮の値）
         inset = self.declare_parameter('case_inset_m', -1.0).value
         rim_width = self.declare_parameter('case_rim_width_m', -1.0).value
         self.case_inset = inset if inset >= 0 else (0.004 if self.case_cells == 8 else 0.005)

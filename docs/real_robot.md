@@ -346,7 +346,7 @@ ros2 launch tukamukai demo_4x4.launch.py case_source:=camera
 
 - ピースを置いたあとでも、黒い L の字が見えていれば見つけられる（合成画像で、円 26 個をピースで隠しても 1 mm 以内）
 - 黒い角には黄色の丸が描かれる
-- 寸法のパラメータ：`case_inset_m`（枠の外側の角から格子の角まで）、`case_rim_width_m`（枠の上の面の幅）、`case_rim_z`（枠の上の面の高さ、0.016）。負の値なら盤の大きさで決める：8×8 は CAD の値（4 mm・3 mm、`hardware/case/8x8_case.md`）、**4×4 は仮の値（5 mm・5 mm）**
+- 寸法のパラメータ：`case_inset_m`（枠の外側の角から格子の角まで）、`case_rim_width_m`（枠の上の面の幅）、`case_rim_z`（枠の上の面の高さ、0.016）。負の値なら盤の大きさで決める：8×8 は 4 mm・3 mm（CAD の値 `hardware/case/8x8_case.md`。12/7 に実物でも外形 168 mm・黒い帯 3 mm を確認）、**4×4 は仮の値（5 mm・5 mm）**
 - `case_dot_at_origin`（false）：マス (0, 0) に円があるか（8×8・4×4 とも、ない）
 - 円が足りないとき（`rim+dots`・`rim`）は、位置の tf だけを出し、カメラの高さの確認と校正（`~/case`）には使わない
 
