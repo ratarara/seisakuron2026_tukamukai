@@ -130,6 +130,9 @@ ros2 launch tukamukai demo_4x4.launch.py pick_z:=0.101 fill_release_dz:=0.010
 ros2 launch tukamukai pick_place.launch.py mode:=fill_4x4 speed_scale:=0.3
 ```
 
+`step_by_step:=true` では、つかむ直前の `go down` で `+` / `-` + Enter を押すと pick_z を 1 mm 調整できます。
+Enter だけで下ろし、`q` + Enter で中止します。調整値は後続のピースにも引き継がれ、`lower_min_z` より下には設定できません。
+
 ## 手の傾きの補正
 
 腕や手の重さで手首が少し下がり、つかむときに手の前側が下がるように傾くことがある（11/08）。真上と下ろしたところで、モーターが読んだ手の向きと目標の向きの差（傾き）を測り、**逆に傾けた向きを指令して動き直す**（位置の補正と同じ考え方）。ターミナルに次のように出る。
