@@ -2,6 +2,7 @@
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Image
+from sensor_msgs.msg import CameraInfo
 from cv_bridge import CvBridge
 import cv2
 import numpy as np
@@ -184,6 +185,13 @@ class ColorObjectDetector(Node):
         self.cx = None   # 画像中心の横座標 (ppx)
         self.cy = None   # 画像中心の縦座標 (ppy)
 
+        self.camera_info_subscription = self.create_subscription(
+            CameraInfo,
+            '/camera/camera/color/camera_info',
+            self.camera_info_callback,
+            10
+        )
+
         # 前のフレームのマスクを保存
         self.previous_masks = {}
 
@@ -239,6 +247,14 @@ class ColorObjectDetector(Node):
             msg,
             desired_encoding='passthrough'
         )
+
+    # カメラ内部パラメータの取得
+    def camera_info_callback(self, msg):
+
+        self.fx = msg.k[0]   # 水平方向の焦点距離
+        self.fy = msg.k[4]   # 垂直方向の焦点距離
+        self.cx = msg.k[2]   # 画像中心の横座標
+        self.cy = msg.k[5]   # 画像中心の縦座標
 
     # 深度を取得する関数
     def get_depth(
