@@ -106,6 +106,8 @@ ros2 launch tukamukai pick_place.launch.py mode:=fingertip_zero tip_x:=0.25 tip_
 
 **結果（11/30）**：`tip_z:=0.030` で指先は机から 26 mm（ログより 4 mm 低い）。ずれは dx +0.2・dy -0.7・dz -0.2 mm で補正なし。そこから 11 mm 下げると取っ手をつかめる → **`pick_z` = 0.103 m**。記録は [2026-11-30_fingertip_zero.md](../tests/2026-11-30_fingertip_zero.md)
 
+→ その後 0.106 に決定（0.103 では手前の爪が土台をつかんだ）
+
 ### 2. つかむ高さを決める（カメラなし）
 
 - `mode:=lower` で手を少しずつ下ろし、止まった高さ（`try pick_z:=…` と出る）を読む

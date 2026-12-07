@@ -1800,7 +1800,7 @@ int main(int argc, char ** argv)
   const HandPose PICK{
     node->get_parameter_or<double>("pick_x", 0.25),
     node->get_parameter_or<double>("pick_y", 0.0),
-    node->get_parameter_or<double>("pick_z", 0.103),
+    node->get_parameter_or<double>("pick_z", 0.106),
     -180.0, 0.0,
     node->get_parameter_or<double>("pick_yaw", -90.0)};
 

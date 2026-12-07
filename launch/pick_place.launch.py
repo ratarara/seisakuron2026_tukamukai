@@ -32,7 +32,7 @@ NODE_ARGS = {
     'place_z': ('0.13', float, 'hand height [m] when placing'),
     'pick_x': ('0.25', float, 'single / pick_move mode: hand x [m] when picking'),
     'pick_y': ('0.0', float, 'single / pick_move mode: hand y [m] when picking'),
-    'pick_z': ('0.103', float, 'single / pick_move mode: hand height [m] when picking'),
+    'pick_z': ('0.106', float, 'single / pick_move mode: hand height [m] when picking'),
     'pick_yaw': ('-90.0', float, 'single / pick_move mode: hand yaw [deg] when picking'),
     'lift_z': ('0.3', float, 'hand height [m] when moving above the pieces'),
     'gripper_open_deg': ('20.0', float, 'gripper angle [deg] when open (0 = closed)'),

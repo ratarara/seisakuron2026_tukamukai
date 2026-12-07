@@ -52,7 +52,7 @@ FILL_ARGS = {
     'comp_stop_on_fail': (
         'true', 'pick_move / fill_4x4: stop if compensation fails or exceeds a limit',
     ),
-    'pick_z': ('0.103', 'hand height [m] when grasping'),
+    'pick_z': ('0.106', 'hand height [m] when grasping'),
     'fill_release_dz': ('0.007', 'fill_4x4 mode: release this much [m] above pick_z'),
     'hand_offset_deg': (
         '0.0', 'hand yaw - piece yaw [deg] (0: fingers across the handle thickness)',
