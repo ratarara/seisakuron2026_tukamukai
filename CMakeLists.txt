@@ -58,6 +58,7 @@ ament_target_dependencies(pick_place_node
   geometry_msgs
   moveit_ros_planning_interface
   rclcpp
+  std_msgs
   tf2_geometry_msgs
   tf2_ros
 )
@@ -72,7 +73,7 @@ install(DIRECTORY include/
   DESTINATION include)
 # Python のノード（ros2 run tukamukai piece_tf_node.py）
 install(PROGRAMS src/piece_tf_node.py src/case_dots.py src/camera_calib.py
-  src/camera_calib_math.py
+  src/camera_calib_math.py src/demo_view.py src/demo_board.py
   DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config
   DESTINATION share/${PROJECT_NAME})
@@ -116,6 +117,7 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_case_dots test/test_case_dots.py)
   ament_add_pytest_test(test_camera_calib_math test/test_camera_calib_math.py)
+  ament_add_pytest_test(test_demo_board test/test_demo_board.py)
   ament_add_gtest(test_place_order test/test_place_order.cpp)
   target_link_libraries(test_place_order tukamukai_solver)
 endif()

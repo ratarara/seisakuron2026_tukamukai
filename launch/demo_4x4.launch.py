@@ -5,7 +5,8 @@
 #
 # 起動するもの：
 #   1. 認識のノード piece_tf_node.py（tf piece_<種類>_<番号> を出す）
-#   2. 確認用の画像（rqt_image_view /piece_tf_node/image）。view:=false で出さない
+#   2. デモの画面（demo_view.py）：認識した画像と、ソルバーの解・今何個目かを並べた画像を
+#      rqt_image_view /demo_view/image で見せる（#35）。view:=false で出さない
 #   3. fill_4x4（piece_source:=camera）：1 個ごとに
 #      「撮影姿勢 A へ動く → 止まってから撮った画像で、次に置く種類のピースを探す → つかんで置く」
 #      を繰り返し、最後に撮影姿勢 B でケースを見せてから、ホーム姿勢に戻る
@@ -157,10 +158,19 @@ def generate_launch_description():
         }],
     )
 
+    # 認識した画像と、fill_4x4 の解（/tukamukai/plan）を並べた画面
+    demo_view = Node(
+        package='tukamukai',
+        executable='demo_view.py',
+        name='demo_view',
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('view')),
+    )
+
     viewer = Node(
         package='rqt_image_view',
         executable='rqt_image_view',
-        arguments=['/piece_tf_node/image'],
+        arguments=['/demo_view/image'],
         condition=IfCondition(LaunchConfiguration('view')),
     )
 
@@ -179,6 +189,7 @@ def generate_launch_description():
     return LaunchDescription(args + [
         OpaqueFunction(function=layout_message),
         recognizer,
+        demo_view,
         viewer,
         TimerAction(period=2.0, actions=[fill]),
     ])

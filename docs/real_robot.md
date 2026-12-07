@@ -249,7 +249,15 @@ ros2 launch tukamukai pick_place.launch.py mode:=fill_4x4 piece_source:=tf step_
 
 当日の手順と確認項目は [demo_midterm.md](demo_midterm.md) にまとめてあります。
 
-`demo_4x4.launch.py` で、認識のノード・確認用の画像・`fill_4x4`（`piece_source:=camera`）をまとめて起動します。**Enter なしで通しで動きます。**
+`demo_4x4.launch.py` で、認識のノード・デモの画面・`fill_4x4`（`piece_source:=camera`）をまとめて起動します。**Enter なしで通しで動きます。**
+
+**デモの画面**（`demo_view.py`、#35）：左に認識した画像（ピースとケースを描いたもの）、右にソルバーの解の盤面を並べた 1 枚の画像を `/demo_view/image` に出し、`rqt_image_view` で見せます。
+
+- 盤面はテトリスの色。置いたピースは濃く、今運んでいるピースは白い枠が点滅、まだのピースは色の縁と置く順番の番号だけ。止まったら赤い枠と「N 個目で止まりました」
+- 盤面の向きは、撮影姿勢 B のカメラ画像と同じ（上がロボット側、右がロボットの左）
+- `fill_4x4` が解と進み具合を `/tukamukai/plan`（`std_msgs/String`、JSON）に出し、それを読んで描く。決め打ちの置き場（`piece_source:=tray`）でも出るので、`ros2 run tukamukai demo_view.py` と `ros2 run rqt_image_view rqt_image_view /demo_view/image` を別に起動すれば、カメラなしでも盤面だけ見せられる
+- 全画面で見せるときは `rqt_image_view` のウィンドウを最大化するか、`ros2 run tukamukai demo_view.py --ros-args -p show_window:=true`
+- 日本語のフォント（`fonts-noto-cjk`）がない PC では、英語で出る
 
 ```bash
 # ターミナル1：実機とカメラ
