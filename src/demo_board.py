@@ -57,6 +57,8 @@ def parse_plan(text):
             'rows': rows, 'cols': cols, 'pieces': pieces,
             'current': int(plan.get('current', -1)), 'done': int(plan.get('done', 0)),
             'phase': plan.get('phase', 'ready'),
+            # 先頭のこの数のピースは、人が最初から置いておいたもの（prefill_count）
+            'prefilled': int(plan.get('prefilled', 0)),
         }
     except (ValueError, KeyError, TypeError):
         return None
@@ -65,19 +67,25 @@ def parse_plan(text):
 def status_text(plan, japanese):
     if plan is None:
         return '解を待っています' if japanese else 'waiting for the plan'
-    n, done, phase = len(plan['pieces']), plan['done'], plan['phase']
+    # 数はロボットが置くピースだけで数える（最初から置いたピースは除く）
+    pre = plan.get('prefilled', 0)
+    n, done, phase = len(plan['pieces']) - pre, plan['done'] - pre, plan['phase']
+    extra = (f'（最初から {pre} 個）' if japanese else f' ({pre} pre-placed)') if pre else ''
     if phase == 'done':
+        if pre:
+            return (f'完成！ ロボットが {n} 個置きました{extra}' if japanese
+                    else f'Done! the robot placed {n} pieces{extra}')
         return f'完成！ {n} 個とも置きました' if japanese else f'Done! all {n} pieces placed'
     if phase == 'stopped':
-        k = plan['current'] + 1 if plan['current'] >= 0 else done + 1
+        k = plan['current'] + 1 - pre if plan['current'] >= 0 else done + 1
         return f'{k} 個目で止まりました' if japanese else f'stopped at piece {k}'
     if phase == 'working' and plan['current'] >= 0:
-        k = plan['current'] + 1
+        k = plan['current'] + 1 - pre
         kind = plan['pieces'][plan['current']][0]
         if japanese:
             return f'{k} / {n} 個目：{kind}（{KIND_NAMES.get(kind, "")}）を運んでいます'
         return f'piece {k} / {n}: moving {kind}'
-    return f'これから {n} 個を置きます' if japanese else f'ready to place {n} pieces'
+    return f'これから {n} 個を置きます{extra}' if japanese else f'ready to place {n} pieces{extra}'
 
 
 def _mix(color, weight):

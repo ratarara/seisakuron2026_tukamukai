@@ -42,6 +42,7 @@ FILL_ARGS = {
     'observe_x': ('0.30', 'hand x [m] to look at the pieces (pose A)'),
     'observe_y': ('0.17', 'hand y [m] to look at the pieces (pose A)'),
     'observe_z': ('0.30', 'hand height [m] to look at the pieces (pose A)'),
+    'prefill_count': ('0', 'put this many pieces (nearest to the base) in the case by hand first'),
     'show_x': ('0.31', 'hand x [m] to show the case at the end (pose B)'),
     'show_y': ('0.02', 'hand y [m] to show the case at the end (pose B)'),
     'show_z': ('0.30', 'hand height [m] to show the case at the end (pose B)'),

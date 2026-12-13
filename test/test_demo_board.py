@@ -67,3 +67,13 @@ def test_render_colors_placed_piece():
 def test_font_fallback_is_usable():
     font, _ = load_font(20)
     assert font is not None
+
+
+def test_status_text_with_prefilled_pieces():
+    """先頭の 2 個を最初から置いたときは、ロボットが置く数だけで数える."""
+    plan = parse_plan(json.dumps(dict(PLAN, current=2, done=2, prefilled=2)))
+    assert plan['prefilled'] == 2
+    assert '1 / 2 個目' in status_text(plan, True)
+    assert 'ロボットが 2 個置きました（最初から 2 個）' in status_text(
+        dict(plan, phase='done', current=-1, done=4), True)
+    assert '最初から 2 個' in status_text(dict(plan, phase='ready', current=-1), True)
