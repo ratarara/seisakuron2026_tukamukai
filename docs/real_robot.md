@@ -420,10 +420,12 @@ ros2 launch tukamukai camera_calib.launch.py calib_x:=0.26 calib_y:=0.0
 
 ```bash
 ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0
-ros2 launch tukamukai camera_d415.launch.py camera:=d435 mount_x:=0.0155 mount_y:=0.0114 mount_z:=0.032
+ros2 launch tukamukai camera_d415.launch.py camera:=d435
 ros2 launch tukamukai demo_4x4.launch.py observe_x:=0.27 observe_y:=0.19 case_x:=0.214 case_y:=-0.033 \
   comp_stop_on_fail:=false step_by_step:=true refine_max_iter:=1 refine_stop_on_fail:=false
 ```
+
+`mount_x` `mount_y` `mount_z` はこの値が既定値なので、指定しなくてかまいません。
 
 - mount の値は 12/7 の機体（USB の変換器 `FT3HLGD9`）で合わせた値。**機体が変わったら合わせ直す**（上の記録の「カメラの取り付け位置の合わせ方」）
 - ケースは外側の角を土台の中心から前 22 cm・右 4 cm に置く
