@@ -8,9 +8,11 @@
 # - 日本語のフォント（Noto Sans CJK）がなければ、英語で書く
 
 import json
+import math
 import os
 
 import numpy as np
+from piece_detect import SHAPES
 from PIL import Image, ImageDraw, ImageFont
 
 # テトリスの標準色（RGB）
@@ -62,6 +64,120 @@ def parse_plan(text):
         }
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def parse_seen(text):
+    """/tukamukai/seen（認識したピースの地図）の JSON を dict にする. 読めなければ None."""
+    try:
+        seen = json.loads(text)
+        case = seen.get('case')
+        pieces = [(p['kind'], float(p['x']), float(p['y']), float(p['yaw']), p.get('pose', ''))
+                  for p in seen.get('pieces', [])]
+        target = seen.get('target')
+        return {
+            'case': case, 'pieces': pieces,
+            'target': (target['kind'], float(target['x']), float(target['y'])) if target else None,
+            'observed': list(seen.get('observed', [])),
+        }
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def piece_polygons(kind, x, y, yaw, cell=0.02):
+    """取っ手の位置 (x, y)・向き yaw [rad] のピースの、マスごとの四角形（机の上 [m]）.
+
+    ピースの x 軸が行の向き、y 軸が列の向き（docs/interfaces.md、board_geometry と同じ）
+    """
+    cells = SHAPES[kind]
+    mr = sum(r for r, _ in cells) / 4.0
+    mc = sum(c for _, c in cells) / 4.0
+    co, si = math.cos(yaw), math.sin(yaw)
+    out = []
+    for r, c in cells:
+        quad = []
+        for dr, dc in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
+            lx, ly = (r + dr - mr) * cell, (c + dc - mc) * cell
+            quad.append((x + lx * co - ly * si, y + lx * si + ly * co))
+        out.append(quad)
+    return out
+
+
+def draw_map(draw, seen, plan, left, top, width, height, font, small, japanese, blink):
+    """認識したピースの地図：上から見た図.
+
+    右の盤面・カメラの画像と同じ向き（上がロボット側、下がロボットの前、右がロボットの左）
+    """
+    x_min, x_max, y_half = -0.03, 0.36, 0.30
+    head = 52   # 見出しの 2 行
+    scale = min(width / (2 * y_half), (height - head - 6) / (x_max - x_min))
+    cx = left + width / 2
+    y0 = top + head
+
+    def to_px(x, y):
+        return (cx + y * scale, y0 + (x - x_min) * scale)
+
+    draw.rectangle([left, top, left + width, top + height], fill=(38, 40, 46))
+    title = '認識したピース（上から見た地図）' if japanese else 'recognized pieces (top view)'
+    draw.text((left + 10, top + 4), title, font=font, fill=SUBTEXT)
+    # ロボットの土台
+    rx, ry = to_px(0.0, 0.0)
+    rr = 0.055 * scale
+    draw.ellipse([rx - rr, ry - rr, rx + rr, ry + rr], fill=(70, 74, 84), outline=(130, 134, 144))
+    draw.text((rx, ry), 'ロボット' if japanese else 'robot', font=small, fill=SUBTEXT, anchor='mm')
+    if seen is None:
+        draw.text((cx, top + height / 2), 'まだ見ていません' if japanese else 'nothing seen yet',
+                  font=font, fill=SUBTEXT, anchor='mm')
+        return
+    # ケースと、置き終わったピース・今置くところ
+    case = seen.get('case')
+    if case:
+        n, cell = int(case.get('cells', 8)), float(case.get('cell', 0.02))
+        co, si = math.cos(case['yaw']), math.sin(case['yaw'])
+
+        def case_px(u, v):
+            return to_px(case['x'] + u * co - v * si, case['y'] + u * si + v * co)
+        size = n * cell
+        draw.polygon([case_px(0, 0), case_px(size, 0), case_px(size, size), case_px(0, size)],
+                     fill=(225, 225, 225), outline=(255, 255, 255))
+        if plan is not None:
+            for i, (kind, cells) in enumerate(plan['pieces']):
+                placed = i < plan['done']
+                current = i == plan['current'] and plan['phase'] in ('working', 'stopped')
+                if not placed and not current:
+                    continue
+                color = COLORS.get(kind, (200, 200, 200))
+                for r, c in cells:
+                    poly = [case_px(r * cell, c * cell), case_px((r + 1) * cell, c * cell),
+                            case_px((r + 1) * cell, (c + 1) * cell),
+                            case_px(r * cell, (c + 1) * cell)]
+                    if placed:
+                        draw.polygon(poly, fill=color, outline=(30, 30, 30))
+                    elif blink:
+                        draw.polygon(poly, outline=(255, 255, 255), width=3)
+        draw.text(case_px(size / 2, size / 2), 'ケース' if japanese else 'case', font=small,
+                  fill=(90, 90, 90), anchor='mm')
+    # 覚えているピース
+    target = seen.get('target')
+    for kind, x, y, yaw, pose in seen['pieces']:
+        if kind not in SHAPES:
+            continue
+        color = COLORS.get(kind, (200, 200, 200))
+        is_target = target is not None and target[0] == kind and \
+            math.hypot(target[1] - x, target[2] - y) < 0.005
+        for quad in piece_polygons(kind, x, y, yaw):
+            draw.polygon([to_px(*q) for q in quad], fill=color, outline=(20, 20, 20))
+        if is_target:
+            for quad in piece_polygons(kind, x, y, yaw):
+                draw.polygon([to_px(*q) for q in quad], outline=(255, 255, 255) if blink
+                             else (140, 140, 140), width=4)
+        hx, hy = to_px(x, y)
+        draw.ellipse([hx - 3, hy - 3, hx + 3, hy + 3], fill=(250, 250, 250))
+        draw.text((hx + 6, hy - 6), kind, font=small, fill=(250, 250, 250), anchor='lm')
+    count = len(seen['pieces'])
+    where = '・'.join(seen.get('observed', [])) or '-'
+    info = (f'覚えているピース {count} 個（見た撮影姿勢：{where}）' if japanese
+            else f'{count} pieces remembered (seen at {where})')
+    draw.text((left + 10, top + 30), info, font=small, fill=SUBTEXT)
 
 
 def status_text(plan, japanese):
@@ -150,8 +266,12 @@ def draw_board(draw, plan, left, top, size, font, blink):
                    outline=(220, 220, 220), width=3)
 
 
-def render(plan, camera_bgr=None, height=480, panel_width=440, blink=True):
-    """デモの画面（BGR の numpy 配列）を作る. plan は parse_plan() の結果か None."""
+def render(plan, camera_bgr=None, height=480, panel_width=440, blink=True, seen=None,
+           map_height=0):
+    """デモの画面（BGR の numpy 配列）を作る. plan は parse_plan() の結果か None.
+
+    map_height > 0 のとき、カメラの画像の下に認識したピースの地図（seen は parse_seen() の結果）を描く
+    """
     title_font, japanese = load_font(26)
     text_font, _ = load_font(20)
     number_font, _ = load_font(22)
@@ -167,9 +287,15 @@ def render(plan, camera_bgr=None, height=480, panel_width=440, blink=True):
         d.text((cam.width / 2, height / 2), 'カメラの画像を待っています' if japanese
                else 'waiting for the camera image', font=text_font, fill=SUBTEXT, anchor='mm')
 
-    out = Image.new('RGB', (cam.width + panel_width, height), BACKGROUND)
+    total = height + map_height
+    out = Image.new('RGB', (cam.width + panel_width, total), BACKGROUND)
     out.paste(cam, (0, 0))
     draw = ImageDraw.Draw(out)
+    if map_height > 0:
+        small_font, _ = load_font(16)
+        draw_map(draw, seen, plan, 0, height, cam.width, map_height, text_font, small_font,
+                 japanese, blink)
+    height = total
     x = cam.width + 20
 
     draw.text((x, 16), '認識した画像 ← → ソルバーの解' if japanese else 'recognition | solution',

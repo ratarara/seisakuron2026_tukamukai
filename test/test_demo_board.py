@@ -5,6 +5,7 @@ import os
 import sys
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 from demo_board import load_font, parse_plan, render, status_text  # noqa: E402, I100
@@ -77,3 +78,28 @@ def test_status_text_with_prefilled_pieces():
     assert 'ロボットが 2 個置きました（最初から 2 個）' in status_text(
         dict(plan, phase='done', current=-1, done=4), True)
     assert '最初から 2 個' in status_text(dict(plan, phase='ready', current=-1), True)
+
+
+SEEN = {
+    'case': {'x': 0.14, 'y': -0.08, 'yaw': 0.0, 'cell': 0.02, 'cells': 4},
+    'pieces': [{'kind': 'L', 'x': 0.2, 'y': 0.15, 'yaw': 0.3, 'pose': 'A'},
+               {'kind': 'O', 'x': 0.25, 'y': -0.15, 'yaw': 0.0, 'pose': 'A2'}],
+    'target': {'kind': 'L', 'x': 0.2, 'y': 0.15}, 'observed': ['A', 'A2'],
+}
+
+
+def test_parse_seen_and_map():
+    from demo_board import parse_seen, piece_polygons
+    seen = parse_seen(json.dumps(SEEN))
+    assert [p[0] for p in seen['pieces']] == ['L', 'O']
+    assert seen['target'] == ('L', 0.2, 0.15)
+    assert parse_seen('not json') is None
+    # O は 2×2 マス、取っ手（重心）のまわりに 1 マスずつ
+    quads = piece_polygons('O', 0.0, 0.0, 0.0)
+    xs = [x for q in quads for x, _ in q]
+    assert min(xs) == pytest.approx(-0.02) and max(xs) == pytest.approx(0.02)
+    plan = parse_plan(json.dumps(PLAN))
+    image = render(plan, np.zeros((480, 640, 3), np.uint8), seen=seen, map_height=400)
+    assert image.shape == (880, 640 + 440, 3)
+    # 地図が空のときも描ける
+    assert render(plan, None, seen=None, map_height=400).shape[0] == 880

@@ -104,6 +104,10 @@ NODE_ARGS = {
     ),
     'tf_wait_sec': ('5.0', float, 'fill_4x4 mode (tf): wait this long [s] for all pieces'),
     'tf_max_age_sec': ('5.0', float, 'fill_4x4 mode (tf): ignore tf older than this [s]'),
+    'remember_pieces': (
+        'true', bool, 'fill_4x4 (camera): remember the pieces seen at the observation poses and '
+        'go straight to the next one (checked from above before grasping)',
+    ),
     'observe2': (
         'false', bool, 'fill_4x4 (camera): if the next piece is not seen at pose A, '
         'look again at pose A2 (the waiting pieces on the right of the case)',

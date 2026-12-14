@@ -1229,6 +1229,22 @@ bool pick_and_place_piece(
                  piece_context + ": move sideways (joints)", c.comp_stop_on_fail),
                "correct above the place"));
     };
+  // 置く場所へまっすぐ下ろす。運んできた腕の形によっては、下ろす途中で関節の限界に当たる
+  // （2026-12-14 の Mock の 8×8 で、土台に近い置き場から土台に近いマスへ運んだ O）。そのときは、
+  // 置く場所の真上で腕を平らな形（ねじりがほぼ 0）に組み直してから、もう一度まっすぐ下ろす。
+  // 下ろす先は同じなので、置く位置は変わらない
+  const auto put_down = [&]() {
+      if (compensated(place, c.near_speed, at_place, "put down")) {return true;}
+      if (robot.aborted()) {return false;}
+      RCLCPP_WARN(
+        logger, "[pick_move] put down: the straight line is blocked; "
+        "re-forming the arm above the place and trying again");
+      return step(
+        robot.move_arm_planar(
+          to_pose(place_above), c.planar_tol_deg, logger, "above the place (re-formed)"),
+        "above the place (re-formed)") &&
+             compensated(place, c.near_speed, at_place, "put down (again)");
+    };
   // 握ったあとの指の角度を表示し、閉じきっていたら（空振り）指を開いて持ち上げ、止める
   const auto check_grasp = [&]() {
       const double deg = angles::to_degrees(robot.current_gripper_angle());
@@ -1281,7 +1297,7 @@ bool pick_and_place_piece(
     move_sideways() &&
     (std::abs(yaw.wrist_turn) < 0.5 ||
     step(robot.rotate_wrist_to(yaw.place_hand, logger), "rotate the wrist")) &&
-    compensated(place, c.near_speed, at_place, "put down") &&
+    put_down() &&
     step(robot.move_gripper_angle(angles::from_degrees(c.place_open_deg)), "release") &&
     straight(place_above, "move away");
 }
@@ -1316,10 +1332,41 @@ public:
     const std::vector<tukamukai::Placement> & solution, int offset = 0)
   {
     offset_ = offset;
+    rows_ = rows;
+    cols_ = cols;
+    prefix_.assign(solution.begin(), solution.begin() + std::min<size_t>(offset, solution.size()));
     pub_ = node->create_publisher<std_msgs::msg::String>(
       "/tukamukai/plan", rclcpp::QoS(1).transient_local());
+    seen_pub_ = node->create_publisher<std_msgs::msg::String>(
+      "/tukamukai/seen", rclcpp::QoS(1).transient_local());
+    set_pieces(solution);
+    update(-1, 0, "ready");
+  }
+
+  // ロボットが置く順番を入れ替えたとき（同じ種類の置き先の入れ替え）に、出し直す
+  void reorder(const std::vector<tukamukai::Placement> & order)
+  {
+    if (!pub_) {return;}
+    std::vector<tukamukai::Placement> all = prefix_;
+    all.insert(all.end(), order.begin(), order.end());
+    set_pieces(all);
+    update(current_, done_, "working");
+  }
+
+  // 覚えているピース（認識したピースの地図）を /tukamukai/seen に出す（JSON。demo_view.py が描く）
+  void seen(const std::string & json)
+  {
+    if (!seen_pub_) {return;}
+    std_msgs::msg::String msg;
+    msg.data = json;
+    seen_pub_->publish(msg);
+  }
+
+private:
+  void set_pieces(const std::vector<tukamukai::Placement> & solution)
+  {
     char buf[64];
-    pieces_ = "\"rows\": " + std::to_string(rows) + ", \"cols\": " + std::to_string(cols) +
+    pieces_ = "\"rows\": " + std::to_string(rows_) + ", \"cols\": " + std::to_string(cols_) +
       ", \"pieces\": [";
     for (size_t i = 0; i < solution.size(); ++i) {
       pieces_ += std::string(i ? ", " : "") + "{\"kind\": \"" + solution[i].kind +
@@ -1333,9 +1380,9 @@ public:
       pieces_ += "]}";
     }
     pieces_ += "]";
-    update(-1, 0, "ready");
   }
 
+public:
   // 何も start していなければ何もしない（fill_4x4 以外のモード）。current・done はロボットが
   // 置くピースの中での番号・数（先に置いたピースの分は、ここで足す）
   void update(int current, int done, const std::string & phase)
@@ -1356,7 +1403,11 @@ public:
 
 private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr seen_pub_;
   std::string pieces_;
+  std::vector<tukamukai::Placement> prefix_;
+  int rows_ = 0;
+  int cols_ = 0;
   int current_ = -1;
   int done_ = 0;
   int offset_ = 0;
@@ -1551,6 +1602,9 @@ struct ObserveConfig
   // （8×8 では、ピースをケースの左右両方に置く。2026-12-14）
   bool use_observe2;
   HandPose observe2;
+  // 撮影姿勢で見たピースの種類と位置を覚えておき、次からは覚えている中にあれば撮影姿勢に行かずに
+  // 直接つかみに行く（つかむ前に真上で撮り直して確かめる。refine_max_iter が 0 なら使わない）
+  bool remember_pieces;
 };
 
 // 認識のノードが出す tf "tukamukai_case"（マス (0, 0) の外側の角と、ケースの向き）を、
@@ -1597,7 +1651,7 @@ bool refine_from_above(
   PickAndPlace & robot, const rclcpp::Logger & logger, const rclcpp::Node::SharedPtr & node,
   const tf2_ros::Buffer & buffer, const tukamukai::CaseFrame & frame, const ObserveConfig & o,
   const MotionConfig & c, const size_t piece_index, PieceMove & m, tukamukai::GraspYaw & yaw,
-  const int case_cells)
+  const int case_cells, bool * missing = nullptr)
 {
   const auto failed = [&](const char * reason) {
       if (c.refine_stop_on_fail) {
@@ -1636,6 +1690,15 @@ bool refine_from_above(
         best_dist = dist;
         best = &d;
       }
+    }
+    if (best == nullptr && missing != nullptr) {
+      // 覚えていた位置で見つからない（動いた・取られた）：呼んだ側でその置き場を見直す
+      RCLCPP_WARN(
+        logger, "[refine] %c not seen within %.1f mm from above at the remembered position "
+        "(%zu pieces seen); looking at the waiting area again", m.kind,
+        o.refine_max_shift * 1000.0, detected.size());
+      *missing = true;
+      return false;
     }
     if (best == nullptr) {
       char reason[160];
@@ -1708,112 +1771,318 @@ bool run_fill_4x4_observe(
       angles::to_degrees(frame.yaw));
     frame = *found;
   }
-  for (size_t i = 0; i < solution.size(); ++i) {
-    const auto & p = solution[i];
-    RCLCPP_INFO(logger, "[fill] ===== piece %zu / %zu : %c =====", i + 1, solution.size(), p.kind);
-    plan_reporter().update(static_cast<int>(i), static_cast<int>(i), "working");
+  // 撮影姿勢 A（左の置き場）と A2（右の置き場）。置き場ごとに、最後に見たピースを覚えておく
+  std::vector<std::pair<const char *, HandPose>> poses{{"A", o.observe}};
+  if (o.use_observe2) {poses.emplace_back("A2", o.observe2);}
+  std::vector<std::vector<tukamukai::DetectedPiece>> memory(poses.size());
+  std::vector<bool> observed(poses.size(), false);
+  // 覚えた位置でつかむ前に、真上で撮り直して確かめるので、撮り直しをしないなら覚えない
+  const bool remember = o.remember_pieces && o.refine_max_iter > 0;
+  // 置く順番と、置き場の割り当て（同じ種類の置き先を入れ替えることがあるので、写しを使う）
+  std::vector<tukamukai::Placement> order(solution.begin(), solution.end());
+  std::vector<tukamukai::TraySpot> expected(expected_sources.begin(), expected_sources.end());
+  bool fresh = false;
 
-    // 撮影姿勢 A（左の置き場）で探し、なければ A2（右の置き場）に移って探す
-    std::vector<std::pair<const char *, HandPose>> poses{{"A", o.observe}};
-    if (o.use_observe2) {poses.emplace_back("A2", o.observe2);}
-    std::optional<tukamukai::DetectedPiece> chosen;
-    // 見つからなかったときに表示する（姿勢ごとに、最後に見えたもの）
-    std::vector<std::pair<const char *, std::vector<tukamukai::DetectedPiece>>> last_seen;
-    bool fresh = false;
-    for (const auto & [pose_name, a] : poses) {
+  // 撮影姿勢 k に動き、着いたあとに撮った画像で見えたピース（ケースの中は除く）を覚える。
+  // 置きたい種類 kind が見えるまで、最長 settle_sec + wait_sec 待つ
+  const auto look_at = [&](size_t k, char kind) {
+      const auto & a = poses[k].second;
       if (!robot.control_arm(a.x, a.y, a.z, a.roll, a.pitch, a.yaw)) {
-        RCLCPP_ERROR(logger, "[fill] could not move to the observation pose %s", pose_name);
+        RCLCPP_ERROR(logger, "[fill] could not move to the observation pose %s", poses[k].first);
         return false;
       }
-      // 着いたあとに撮った画像の結果を待つ
       const auto arrived = node->now();
       const int64_t min_stamp = (arrived +
         rclcpp::Duration::from_seconds(o.settle_sec)).nanoseconds();
       const auto deadline = arrived + rclcpp::Duration::from_seconds(o.settle_sec + o.wait_sec);
-      last_seen.emplace_back(pose_name, std::vector<tukamukai::DetectedPiece>{});
       for (;; ) {
-        // 着いたあとに撮った画像のうち、一番新しいもの
         const auto by_stamp = read_piece_tf(node, buffer, "base_link", 1e9);
         if (!by_stamp.empty() && by_stamp.rbegin()->first >= min_stamp) {
-          const auto & detected = by_stamp.rbegin()->second;
           fresh = true;
-          last_seen.back().second = detected;
-          // 同じ種類が 2 個以上あるとき（L）、手首が届く向きのものを選ぶ。番号だけで選ぶと、
-          // 置く向きと 180° 違う L を選んで、手首が回りきらずに止まることがある
-          auto index = tukamukai::choose_piece(
-            detected, p.kind, frame, case_cells, case_cells, o.case_margin);
-          if (index) {
-            const auto target = tukamukai::placement_in_robot(p, frame);
-            const auto & expected = i < expected_sources.size() ? expected_sources[i] :
-              tukamukai::TraySpot{p.kind, target.x, target.y, 0.0};
-            double nearest = std::numeric_limits<double>::infinity();
-            for (const auto & d : detected) {
-              if (d.kind != p.kind || tukamukai::in_case(d.x, d.y, frame, case_cells,
-                case_cells, o.case_margin))
-              {
-                continue;
-              }
-              const PieceMove trial{
-                p.kind, d.x, d.y, angles::to_degrees(d.yaw),
-                target.x, target.y, angles::to_degrees(target.yaw)};
-              tukamukai::GraspYaw trial_yaw{};
-              if (choose_yaw_for(robot, logger, trial, c, trial_yaw)) {
-                const double distance = std::hypot(d.x - expected.x, d.y - expected.y);
-                if (distance < nearest) {
-                  nearest = distance;
-                  chosen = d;
-                }
-              }
+          memory[k].clear();
+          for (const auto & d : by_stamp.rbegin()->second) {
+            if (!tukamukai::in_case(d.x, d.y, frame, case_cells, case_cells, o.case_margin)) {
+              memory[k].push_back(d);
             }
-            if (chosen && chosen->kind != p.kind) {chosen.reset();}
-            if (!chosen) {chosen = detected[*index];}
-            break;
           }
+          observed[k] = true;
+          const bool has_kind = std::any_of(
+            memory[k].begin(), memory[k].end(), [&](const auto & d) {return d.kind == kind;});
+          if (has_kind) {break;}
         }
         if (node->now() > deadline) {break;}
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
       }
-      if (chosen) {
-        RCLCPP_INFO(logger, "[fill] %c found at observation pose %s", p.kind, pose_name);
-        break;
+      if (observed[k]) {
+        std::string kinds;
+        for (const auto & d : memory[k]) {
+          kinds += d.kind;
+        }
+        RCLCPP_INFO(
+          logger, "[fill] observation pose %s: %zu pieces (%s)", poses[k].first, memory[k].size(),
+          kinds.c_str());
       }
-      RCLCPP_INFO(logger, "[fill] no %c at observation pose %s", p.kind, pose_name);
-    }
-    if (!chosen) {
-      RCLCPP_ERROR(
-        logger, "[fill] no %c piece found outside the case within %.1f s at %s. "
-        "Is the recognizer running? Is the piece in view?", p.kind, o.settle_sec + o.wait_sec,
-        o.use_observe2 ? "A and A2" : "A");
-      if (!fresh) {
-        RCLCPP_ERROR(
-          logger, "[fill]   no tf from images taken after arriving at the observation pose "
-          "(recognizer not running, camera moving, or no piece found in the image)");
+      return true;
+    };
+
+  // 見えたピースの中から、置きたいピースを選ぶ。同じ種類が 2 個以上あるときは、手首が届くもののうち、
+  // tray_file の割り当ての置き場に近いもの（#115）
+  const auto choose_from = [&](const std::vector<tukamukai::DetectedPiece> & detected,
+    const tukamukai::Placement & p, size_t i) -> std::optional<tukamukai::DetectedPiece> {
+      const auto index = tukamukai::choose_piece(
+        detected, p.kind, frame, case_cells, case_cells, o.case_margin);
+      if (!index) {return std::nullopt;}
+      const auto target = tukamukai::placement_in_robot(p, frame);
+      const auto & spot = i < expected.size() ? expected[i] :
+        tukamukai::TraySpot{p.kind, target.x, target.y, 0.0};
+      std::optional<tukamukai::DetectedPiece> best;
+      double nearest = std::numeric_limits<double>::infinity();
+      for (const auto & d : detected) {
+        if (d.kind != p.kind) {continue;}
+        const PieceMove trial{
+          p.kind, d.x, d.y, angles::to_degrees(d.yaw),
+          target.x, target.y, angles::to_degrees(target.yaw)};
+        tukamukai::GraspYaw trial_yaw{};
+        if (choose_yaw_for(robot, logger, trial, c, trial_yaw)) {
+          const double distance = std::hypot(d.x - spot.x, d.y - spot.y);
+          if (distance < nearest) {
+            nearest = distance;
+            best = d;
+          }
+        }
       }
-      for (const auto & [pose_name, seen] : last_seen) {
-        for (const auto & d : seen) {
-          RCLCPP_ERROR(
-            logger, "[fill]   seen at %s: %s at (%.3f, %.3f) yaw %.0f%s", pose_name,
-            d.frame.c_str(), d.x, d.y, angles::to_degrees(d.yaw),
-            tukamukai::in_case(d.x, d.y, frame, case_cells, case_cells,
-            o.case_margin) ? "  (in the case)" : "");
+      return best;  // 手首が届くものがなければ空（入れ替え・持ち替えを試す）
+    };
+
+  // 覚えているピースのうち、置き先 p に手首が届くもの（どの撮影姿勢で見たか）
+  const auto reachable_in_memory = [&](const tukamukai::Placement & p, size_t i)
+    -> std::optional<std::pair<tukamukai::DetectedPiece, size_t>> {
+      for (size_t k = 0; k < poses.size(); ++k) {
+        if (!observed[k]) {continue;}
+        if (const auto d = choose_from(memory[k], p, i)) {return std::make_pair(*d, k);}
+      }
+      return std::nullopt;
+    };
+
+  // 置き先 i に届くピースがないとき、同じ種類のあとの置き先 j に届くピースがあれば、j を先に置く
+  const auto try_swap = [&](size_t i)
+    -> std::optional<std::pair<tukamukai::DetectedPiece, size_t>> {
+      for (size_t j = i + 1; j < order.size(); ++j) {
+        if (order[j].kind != order[i].kind) {continue;}
+        const auto found = reachable_in_memory(order[j], j);
+        if (!found) {continue;}
+        RCLCPP_INFO(
+          logger, "[fill] swap: no %c can reach placement %zu now, so place %zu first "
+          "(same kind)", order[i].kind, i + 1, j + 1);
+        std::swap(order[i], order[j]);
+        if (i < expected.size() && j < expected.size()) {std::swap(expected[i], expected[j]);}
+        plan_reporter().reorder(order);
+        // 入れ替えた置き先 i で選び直す（手首の届く向きは置き先で変わる）
+        return reachable_in_memory(order[i], i);
+      }
+      return std::nullopt;
+    };
+
+  // 認識したピースの地図（demo_view.py）：ケースの位置、覚えているピース、今つかみに行くピース
+  const auto publish_seen = [&](const tukamukai::DetectedPiece * target) {
+      char buf[200];
+      std::snprintf(
+        buf, sizeof(buf), "{\"case\": {\"x\": %.4f, \"y\": %.4f, \"yaw\": %.4f, \"cell\": %.4f, "
+        "\"cells\": %d}, \"pieces\": [", frame.x, frame.y, frame.yaw, frame.cell_size,
+        case_cells);
+      std::string json = buf;
+      bool first = true;
+      for (size_t k = 0; k < poses.size(); ++k) {
+        for (const auto & d : memory[k]) {
+          std::snprintf(
+            buf, sizeof(buf), "%s{\"kind\": \"%c\", \"x\": %.4f, \"y\": %.4f, \"yaw\": %.4f, "
+            "\"pose\": \"%s\"}", first ? "" : ", ", d.kind, d.x, d.y, d.yaw, poses[k].first);
+          json += buf;
+          first = false;
+        }
+      }
+      json += "], \"target\": ";
+      if (target) {
+        std::snprintf(
+          buf, sizeof(buf), "{\"kind\": \"%c\", \"x\": %.4f, \"y\": %.4f}", target->kind,
+          target->x, target->y);
+        json += buf;
+      } else {
+        json += "null";
+      }
+      std::string observed_names;
+      for (size_t k = 0; k < poses.size(); ++k) {
+        if (observed[k]) {
+          observed_names += std::string(observed_names.empty() ? "\"" : ", \"") + poses[k].first +
+            "\"";
+        }
+      }
+      json += ", \"observed\": [" + observed_names + "]}";
+      plan_reporter().seen(json);
+    };
+
+  // 持ち替え：置き先 p に届くピースがないとき、覚えている同じ種類のピースを、その場でつかんで
+  // 90°・-90°・180° のどれかだけ回して置き直す（回したあとなら手首が届く向きを選ぶ）。
+  // 置き直したら覚えている向きを直す。置き直せなければ false（stopped が true なら動作の失敗）
+  const auto regrasp = [&](const tukamukai::Placement & p, size_t i, bool & stopped) {
+      stopped = false;
+      const auto target = tukamukai::placement_in_robot(p, frame);
+      for (size_t k = 0; k < poses.size(); ++k) {
+        for (auto & d : memory[k]) {
+          if (d.kind != p.kind) {continue;}
+          for (const double turn_deg : {90.0, -90.0, 180.0}) {
+            const double now_deg = angles::to_degrees(d.yaw);
+            PieceMove rot{p.kind, d.x, d.y, now_deg, d.x, d.y, now_deg + turn_deg};
+            tukamukai::GraspYaw rot_yaw{};
+            if (!choose_yaw_for(robot, logger, rot, c, rot_yaw)) {continue;}
+            const PieceMove after{
+              p.kind, d.x, d.y, now_deg + turn_deg,
+              target.x, target.y, angles::to_degrees(target.yaw)};
+            tukamukai::GraspYaw after_yaw{};
+            if (!choose_yaw_for(robot, logger, after, c, after_yaw)) {continue;}
+            RCLCPP_WARN(
+              logger, "[fill] regrasp: no %c can reach placement %zu; turning the %c at "
+              "(%.3f, %.3f) by %.0f deg on the spot", p.kind, i + 1, d.kind, d.x, d.y, turn_deg);
+            publish_seen(&d);
+            if (!refine_from_above(
+                robot, logger, node, buffer, frame, o, c, i + 1, rot, rot_yaw, case_cells))
+            {
+              stopped = true;
+              return false;
+            }
+            // 撮り直した位置に置き直す
+            rot.place_x = rot.pick_x;
+            rot.place_y = rot.pick_y;
+            rot.place_piece_deg = rot.pick_piece_deg + turn_deg;
+            if (!choose_yaw_for(robot, logger, rot, c, rot_yaw) ||
+              !pick_and_place_piece(robot, logger, rot, c, rot_yaw))
+            {
+              stopped = true;
+              return false;
+            }
+            d.x = rot.place_x;
+            d.y = rot.place_y;
+            d.yaw = angles::from_degrees(rot.place_piece_deg);
+            publish_seen(nullptr);
+            return true;
+          }
         }
       }
       return false;
-    }
+    };
 
-    const auto target = tukamukai::placement_in_robot(p, frame);
-    PieceMove m{
-      p.kind, chosen->x, chosen->y, angles::to_degrees(chosen->yaw),
-      target.x, target.y, angles::to_degrees(target.yaw)};
+  for (size_t i = 0; i < order.size(); ++i) {
+    const auto & p = order[i];
+    RCLCPP_INFO(logger, "[fill] ===== piece %zu / %zu : %c =====", i + 1, order.size(), p.kind);
+    plan_reporter().update(static_cast<int>(i), static_cast<int>(i), "working");
+
+    // 置きたい種類を探す：覚えている中に届くものがあれば撮影姿勢に行かない → 同じ種類の置き先を
+    // 入れ替える → まだ見ていない置き場、見たことのある置き場の順に見る → 持ち替える
+    std::optional<tukamukai::DetectedPiece> chosen;
+    size_t source = 0;
+    bool from_memory = false;
+    PieceMove m{};
     tukamukai::GraspYaw yaw{};
-    if (!choose_yaw_for(robot, logger, m, c, yaw)) {
-      RCLCPP_ERROR(
-        logger, "[fill] %s at (%.3f, %.3f) yaw %.0f is out of reach. Put the pieces at "
-        "x = 0.20-0.30 m (the label in the recognition image shows x, y)", chosen->frame.c_str(),
-        chosen->x, chosen->y, angles::to_degrees(chosen->yaw));
-      return false;
+    bool ready = false;
+    for (int attempt = 0; attempt < 4 && !ready; ++attempt) {
+      if (!remember) {
+        for (size_t k = 0; k < poses.size(); ++k) {
+          observed[k] = false;
+        }                                                                 // 毎回見る
+      }
+      chosen.reset();
+      from_memory = false;
+      auto found = reachable_in_memory(order[i], i);
+      if (!found) {found = try_swap(i);}
+      if (found) {
+        from_memory = true;
+        RCLCPP_INFO(
+          logger, "[fill] %c remembered from observation pose %s at (%.3f, %.3f)", p.kind,
+          poses[found->second].first, found->first.x, found->first.y);
+      } else {
+        std::vector<size_t> look_order;
+        for (size_t k = 0; k < poses.size(); ++k) {
+          if (!observed[k]) {look_order.push_back(k);}
+        }
+        for (size_t k = 0; k < poses.size(); ++k) {
+          if (observed[k] && remember) {look_order.push_back(k);}
+        }
+        for (const size_t k : look_order) {
+          if (!look_at(k, p.kind)) {return false;}
+          publish_seen(nullptr);
+          found = reachable_in_memory(order[i], i);
+          if (!found) {found = try_swap(i);}
+          if (found) {
+            RCLCPP_INFO(
+              logger, "[fill] %c found at observation pose %s", p.kind,
+              poses[found->second].first);
+            break;
+          }
+          RCLCPP_INFO(
+            logger, "[fill] no reachable %c at observation pose %s", p.kind, poses[k].first);
+        }
+      }
+      if (!found) {
+        // 見えているが、どれも手首が届かない向き：持ち替えて、もう一度探す
+        bool stopped = false;
+        if (regrasp(order[i], i, stopped)) {continue;}
+        if (stopped) {
+          RCLCPP_ERROR(logger, "[fill] stopped while turning a %c to regrasp", p.kind);
+          return false;
+        }
+      } else {
+        chosen = found->first;
+        source = found->second;
+      }
+      if (!chosen) {
+        RCLCPP_ERROR(
+          logger, "[fill] no %c piece found outside the case within %.1f s at %s. "
+          "Is the recognizer running? Is the piece in view?", p.kind,
+          o.settle_sec + o.wait_sec, o.use_observe2 ? "A and A2" : "A");
+        if (!fresh) {
+          RCLCPP_ERROR(
+            logger, "[fill]   no tf from images taken after arriving at the observation pose "
+            "(recognizer not running, camera moving, or no piece found in the image)");
+        }
+        for (size_t k = 0; k < poses.size(); ++k) {
+          for (const auto & d : memory[k]) {
+            RCLCPP_ERROR(
+              logger, "[fill]   seen at %s: %s at (%.3f, %.3f) yaw %.0f", poses[k].first,
+              d.frame.c_str(), d.x, d.y, angles::to_degrees(d.yaw));
+          }
+        }
+        return false;
+      }
+
+      publish_seen(&*chosen);
+      const auto target = tukamukai::placement_in_robot(p, frame);
+      m = PieceMove{
+        p.kind, chosen->x, chosen->y, angles::to_degrees(chosen->yaw),
+        target.x, target.y, angles::to_degrees(target.yaw)};
+      yaw = tukamukai::GraspYaw{};
+      if (!choose_yaw_for(robot, logger, m, c, yaw)) {
+        RCLCPP_ERROR(
+          logger, "[fill] %s at (%.3f, %.3f) yaw %.0f is out of reach. Put the pieces at "
+          "x = 0.20-0.30 m (the label in the recognition image shows x, y)",
+          chosen->frame.c_str(), chosen->x, chosen->y, angles::to_degrees(chosen->yaw));
+        return false;
+      }
+      bool missing = false;
+      if (refine_from_above(
+          robot, logger, node, buffer, frame, o, c, i + 1, m, yaw, case_cells,
+          from_memory ? &missing : nullptr))
+      {
+        ready = true;
+      } else if (!missing) {
+        return false;
+      } else {
+        // 覚えていた位置になかった：その置き場の記憶を捨てて、見直す
+        memory[source].clear();
+        observed[source] = false;
+      }
     }
-    if (!refine_from_above(robot, logger, node, buffer, frame, o, c, i + 1, m, yaw, case_cells)) {
+    if (!ready) {
+      RCLCPP_ERROR(logger, "[fill] %c: the remembered pieces kept moving. Stopped.", p.kind);
       return false;
     }
     RCLCPP_INFO(
@@ -1824,8 +2093,20 @@ bool run_fill_4x4_observe(
       RCLCPP_ERROR(logger, "[fill] stopped at piece %zu (%c)", i + 1, p.kind);
       return false;
     }
+    // つかんだピースを記憶から消す（撮り直す前の位置で、同じ種類のいちばん近いもの）
+    auto & seen = memory[source];
+    auto it = std::min_element(
+      seen.begin(), seen.end(), [&](const auto & a, const auto & b) {
+        const double da = a.kind == chosen->kind ?
+        std::hypot(a.x - chosen->x, a.y - chosen->y) : 1e9;
+        const double db = b.kind == chosen->kind ?
+        std::hypot(b.x - chosen->x, b.y - chosen->y) : 1e9;
+        return da < db;
+      });
+    if (it != seen.end() && it->kind == chosen->kind) {seen.erase(it);}
+    publish_seen(nullptr);
   }
-  RCLCPP_INFO(logger, "[fill] finished: all %zu pieces placed", solution.size());
+  RCLCPP_INFO(logger, "[fill] finished: all %zu pieces placed", order.size());
   plan_reporter().update(-1, static_cast<int>(solution.size()), "done");
   if (o.show_at_end) {
     const auto & s = o.show;
@@ -2058,7 +2339,8 @@ int main(int argc, char ** argv)
     {node->get_parameter_or<double>("observe2_x", 0.30),
       node->get_parameter_or<double>("observe2_y", -0.17),
       node->get_parameter_or<double>("observe2_z", 0.30), -180.0, 0.0,
-      node->get_parameter_or<double>("observe2_yaw", -90.0)}};
+      node->get_parameter_or<double>("observe2_yaw", -90.0)},
+    node->get_parameter_or<bool>("remember_pieces", true)};
   // tf を受け取り始めるのは時間がかかるので、最初に作っておく
   const auto tf_buffer = std::make_shared<tf2_ros::Buffer>(node->get_clock());
   const auto tf_listener = std::make_shared<tf2_ros::TransformListener>(*tf_buffer, node, false);

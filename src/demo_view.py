@@ -6,11 +6,12 @@
 #
 # - 左：認識のノード（piece_tf_node.py）が出す、ピースとケースを描いた画像
 # - 右：fill_4x4 が /tukamukai/plan に出す解の盤面と、置く順番・今運んでいるピース
+# - 左下：認識したピースの地図（fill_4x4 が /tukamukai/seen に出す、覚えているピース。上から見た図）
 # 描き方は demo_board.py。show_window:=true で、ウィンドウにも出す（全画面にして見せる用）
 
 import cv2
 from cv_bridge import CvBridge
-from demo_board import parse_plan, render
+from demo_board import parse_plan, parse_seen, render
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -26,6 +27,9 @@ class DemoView(Node):
         self.height = self.declare_parameter('height', 480).value
         self.rate = self.declare_parameter('rate_hz', 4.0).value
         self.show_window = self.declare_parameter('show_window', False).value
+        # カメラの画像の下に描く、認識したピースの地図の高さ [px]（0 で描かない）
+        self.map_height = self.declare_parameter('map_height', 400).value
+        self.seen = None
         self.bridge = CvBridge()
         self.camera = None
         self.plan = None
@@ -35,6 +39,7 @@ class DemoView(Node):
         # fill_4x4 は最後の 1 つを残して出すので、後から起動しても受け取れる
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, '/tukamukai/plan', self.on_plan, latched)
+        self.create_subscription(String, '/tukamukai/seen', self.on_seen, latched)
         self.create_timer(1.0 / self.rate, self.on_timer)
         self.get_logger().info(
             f'showing {self.image_topic} and /tukamukai/plan on {self.get_name()}/image')
@@ -49,9 +54,15 @@ class DemoView(Node):
             return
         self.plan = plan
 
+    def on_seen(self, msg):
+        seen = parse_seen(msg.data)
+        if seen is not None:
+            self.seen = seen
+
     def on_timer(self):
         self.tick += 1
-        image = render(self.plan, self.camera, height=self.height, blink=self.tick % 2 == 0)
+        image = render(self.plan, self.camera, height=self.height, blink=self.tick % 2 == 0,
+                       seen=self.seen, map_height=self.map_height)
         self.pub.publish(self.bridge.cv2_to_imgmsg(image, encoding='bgr8'))
         if self.show_window:
             cv2.imshow('tukamukai demo', image)
