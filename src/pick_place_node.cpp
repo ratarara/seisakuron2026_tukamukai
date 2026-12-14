@@ -1207,6 +1207,28 @@ bool pick_and_place_piece(
           target, c.near_speed, c.comp, offset, logger, piece_context + ": " + what,
           c.comp_stop_on_fail), what);
     };
+  // 置く場所の上へ運ぶ。まっすぐ運べないとき（つかんだときの腕の形によっては、途中で関節の
+  // 限界に当たる。2026-12-14 の Mock の 8×8 で、右の置き場の土台に近い L から奥へ運ぶとき）は、
+  // 関節で動く普通の計画で運ぶ。持ち上げた高さなので、周りには当たらない
+  const auto move_sideways = [&]() {
+      if (compensated(place_above_before_turn, c.carry_speed, at_place, "move sideways")) {
+        return true;
+      }
+      if (robot.aborted()) {return false;}
+      RCLCPP_WARN(
+        logger,
+      "[pick_move] move sideways: the straight line is blocked; moving by joints instead");
+      return step(
+        robot.move_arm_planar(
+          to_pose(place_above_before_turn), c.planar_tol_deg, logger, "move sideways (joints)"),
+        "move sideways (joints)") &&
+             (!c.comp.enabled ||
+             step(
+               robot.correct_position(
+                 to_pose(place_above_before_turn), c.carry_speed, c.comp, at_place, logger,
+                 piece_context + ": move sideways (joints)", c.comp_stop_on_fail),
+               "correct above the place"));
+    };
   // 握ったあとの指の角度を表示し、閉じきっていたら（空振り）指を開いて持ち上げ、止める
   const auto check_grasp = [&]() {
       const double deg = angles::to_degrees(robot.current_gripper_angle());
@@ -1256,7 +1278,7 @@ bool pick_and_place_piece(
     step(robot.move_gripper_angle(angles::from_degrees(c.grasp_deg)), "grasp") &&
     check_grasp() &&
     straight(above, "lift") &&
-    compensated(place_above_before_turn, c.carry_speed, at_place, "move sideways") &&
+    move_sideways() &&
     (std::abs(yaw.wrist_turn) < 0.5 ||
     step(robot.rotate_wrist_to(yaw.place_hand, logger), "rotate the wrist")) &&
     compensated(place, c.near_speed, at_place, "put down") &&
