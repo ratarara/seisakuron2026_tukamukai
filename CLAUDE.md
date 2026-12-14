@@ -78,7 +78,7 @@ rosdep install -r -y -i --from-paths src
 colcon build --symlink-install --packages-select tukamukai
 source install/setup.bash
 
-# 実機を起動し、別ターミナルでデモを起動（4×4 か 8×8 を必ず指定。カメラの型は自動で見分ける）
+# 実機を起動し、別ターミナルでデモを起動（4x4・8x8・auto を必ず指定。auto はケースを見て決める。カメラの型は自動で見分ける）
 ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0
 ros2 launch tukamukai main.launch.py board:=8x8
 

@@ -31,7 +31,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 RECOGNIZER_ARGS = {
     'image_topic': ('/camera/color/image_raw', 'color image topic'),
     'plane_z': ('0.005', 'height [m] of the top of the pieces (from base_link)'),
-    'case_cells': ('4', 'cells per side of the case (4 or 8)'),
+    'case_cells': ('4', 'cells per side of the case (4 or 8; 0 = tell from the camera)'),
     'case_mark_z': ('0.010', 'height [m] of the black dots in the case (from base_link)'),
 }
 
@@ -130,6 +130,19 @@ CELL = 0.02
 def layout_lines_8x8(context, value):
     """8×8（demo_8x8.launch.py）のときの表示."""
     n = int(value('case_cells'))
+    if n == 0:
+        return [
+            '',
+            '========== ケースの大きさは自動（case_cells:=0） ==========',
+            '始めに撮影姿勢 B でケースを見て、黒い円の並びから 4×4 か 8×8 かを決める。',
+            f'ケース：黒い角（手前の右）を目安 ({value("case_x"):.3f}, {value("case_y"):.3f}) '
+            'のあたりに、全体が撮影姿勢 B の画像に写るように置く。ケースは空にしておく',
+            '8×8 で先に置くピースがあるとき（prefill_count）は、始める前に置いてよい'
+            '（円が 8 個ほど隠れても 8×8 と分かる）。4×4 なら先に置くピースはない',
+            'ピース：ケースの左右の置き場に（土台より後ろには置かない）',
+            '==============================================',
+            '',
+        ]
     cx, cy, wall = value('case_x'), value('case_y'), value('case_wall')
     outer = n * CELL + 2 * wall
     camera = LaunchConfiguration('case_source').perform(context) == 'camera'

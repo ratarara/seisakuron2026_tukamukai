@@ -29,6 +29,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <regex>
 #include <set>
@@ -1645,6 +1646,69 @@ std::optional<tukamukai::CaseFrame> read_case_tf(
   }
 }
 
+// case_cells:=0（盤の大きさを自動で決める、2026-12-14）：撮影姿勢 B に動き、認識のノードが
+// /piece_tf_node/board（JSON）に出す見分けた大きさを待つ。着いてから settle_sec 後に撮った画像で、
+// 同じ大きさが認識のノードの決める回数（confirm）続いたら、その大きさ（4 か 8）。見つからなければ空
+std::optional<int> detect_board_size(
+  PickAndPlace & robot, const rclcpp::Logger & logger, const rclcpp::Node::SharedPtr & node,
+  const ObserveConfig & o, const double wait_sec)
+{
+  struct Latest
+  {
+    std::mutex mutex;
+    double stamp = -1.0;
+    int guess = 0;
+    int streak = 0;
+    int confirm = 1;
+  };
+  auto latest = std::make_shared<Latest>();
+  const auto number = [](const std::string & text, const std::string & key) {
+      const std::regex re("\"" + key + "\":\\s*(-?[0-9.eE+-]+)");
+      std::smatch m;
+      return std::regex_search(text, m, re) ? std::stod(m[1].str()) : -1.0;
+    };
+  const auto sub = node->create_subscription<std_msgs::msg::String>(
+    "/piece_tf_node/board", 10, [latest, number](const std_msgs::msg::String & msg) {
+      std::lock_guard<std::mutex> lock(latest->mutex);
+      latest->stamp = number(msg.data, "stamp");
+      latest->guess = static_cast<int>(number(msg.data, "guess"));
+      latest->streak = static_cast<int>(number(msg.data, "streak"));
+      latest->confirm = std::max(1, static_cast<int>(number(msg.data, "confirm")));
+    });
+  const auto & s = o.show;
+  RCLCPP_INFO(logger, "[fill] looking at the case to tell 4x4 from 8x8 (case_cells:=0)");
+  if (!robot.control_arm(s.x, s.y, s.z, s.roll, s.pitch, s.yaw)) {
+    RCLCPP_ERROR(logger, "[fill] could not move to the pose to look at the case");
+    return std::nullopt;
+  }
+  const auto arrived = node->now();
+  const double min_stamp = (arrived + rclcpp::Duration::from_seconds(o.settle_sec)).seconds();
+  const auto deadline = arrived + rclcpp::Duration::from_seconds(o.settle_sec + wait_sec);
+  int last_guess = -1;
+  while (rclcpp::ok() && node->now() < deadline) {
+    {
+      std::lock_guard<std::mutex> lock(latest->mutex);
+      if (latest->stamp >= min_stamp) {
+        if (latest->guess != last_guess) {
+          last_guess = latest->guess;
+          RCLCPP_INFO(logger, "[fill] case looks %s",
+            last_guess ? (std::to_string(last_guess) + "x" + std::to_string(last_guess)).c_str() :
+            "like neither 4x4 nor 8x8");
+        }
+        if ((latest->guess == 4 || latest->guess == 8) && latest->streak >= latest->confirm) {
+          return latest->guess;
+        }
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  RCLCPP_ERROR(
+    logger, "[fill] could not tell the case size within %.1f s. Is the whole case in view and "
+    "empty (or only the pieces to put first)? Is piece_tf_node started with case_cells:=0?",
+    o.settle_sec + wait_sec);
+  return std::nullopt;
+}
+
 // 撮影姿勢に着いたあと（settle_sec 後）に撮った画像の認識結果を待つ。見つからなければ空
 std::vector<tukamukai::DetectedPiece> wait_fresh_pieces(
   const rclcpp::Node::SharedPtr & node, const tf2_ros::Buffer & buffer, const ObserveConfig & o)
@@ -2364,7 +2428,9 @@ int main(int argc, char ** argv)
   const double case_x = node->get_parameter_or<double>("case_x", 0.22);
   const double case_y = node->get_parameter_or<double>("case_y", -0.04);
   const double case_yaw_deg = node->get_parameter_or<double>("case_yaw_deg", 0.0);
-  const int case_cells = static_cast<int>(node->get_parameter_or<int64_t>("case_cells", 4));
+  // 0 なら、始めに撮影姿勢 B でケースを見て 4×4 か 8×8 かを決める（case_source・piece_source が camera のとき）
+  int case_cells = static_cast<int>(node->get_parameter_or<int64_t>("case_cells", 4));
+  const bool board_auto = case_cells == 0;
   const double case_wall = node->get_parameter_or<double>("case_wall", 0.0);
   const double max_reach = node->get_parameter_or<double>("max_reach", 0.0);
   const std::string tray_file = node->get_parameter_or<std::string>("tray_file", "");
@@ -2542,9 +2608,16 @@ int main(int argc, char ** argv)
     node->get_parameter_or<bool>("refine_stop_on_fail", true)};
 
   // fill の個数・半径は home 動作より前に検査し、不正な配置では腕を動かさない。
-  if (mode == "fill_4x4") {
+  if (mode == "fill_4x4" && board_auto) {
+    // 盤の大きさはケースを見てから決めるので、ここでは置き場・半径の検査をしない
+    if (!observe_cfg.case_from_camera || piece_source != "camera") {
+      RCLCPP_ERROR(
+        logger, "[fill] case_cells:=0 (auto) needs case_source:=camera and piece_source:=camera");
+      rclcpp::shutdown(); spin_thread.join(); return 1;
+    }
+  } else if (mode == "fill_4x4") {
     if (case_cells != 4 && case_cells != 8) {
-      RCLCPP_ERROR(logger, "[fill] case_cells must be 4 or 8");
+      RCLCPP_ERROR(logger, "[fill] case_cells must be 4 or 8 (or 0: tell from the camera)");
       rclcpp::shutdown();
       spin_thread.join();
       return 1;
@@ -2713,6 +2786,15 @@ int main(int argc, char ** argv)
     ok = run_pick_move(controller, logger, m, c);
     keep_gripper = true;  // 終わったら home に戻り、グリッパは開いたままにする
   } else if (mode == "fill_4x4") {
+    if (board_auto) {
+      const auto size = detect_board_size(controller, logger, node, observe_cfg,
+          node->get_parameter_or<double>("board_wait_sec", 10.0));
+      if (!size) {
+        rclcpp::shutdown(); spin_thread.join(); return 1;
+      }
+      case_cells = *size;
+      RCLCPP_INFO(logger, "[fill] the case is %d x %d", case_cells, case_cells);
+    }
     const double case_yaw = angles::from_degrees(case_yaw_deg);
     const double cs = std::cos(case_yaw);
     const double sn = std::sin(case_yaw);
@@ -2729,7 +2811,8 @@ int main(int argc, char ** argv)
     // 人が先に置いておくピース（2026-12-14）：置く位置（取っ手）が土台に近い順に prefill_count 個。
     // 8×8 のいちばん手前の行の I 2 個は土台から約 0.16 m、次の J・O は約 0.19 m と近く、肘の制限で
     // 届きにくい。ロボットは残りを置く。置く順番は、先に置いたピースのマスを壁として計算し直す
-    const int prefill_count =
+    // case_cells:=0 で 4×4 と分かったときは、先に置かない（prefill_count は 8×8 のための値）
+    const int prefill_count = board_auto && case_cells == 4 ? 0 :
       static_cast<int>(node->get_parameter_or<int64_t>("prefill_count", 0));
     std::vector<tukamukai::Placement> prefilled;
     std::set<tukamukai::Cell> filled;
@@ -2898,7 +2981,8 @@ int main(int argc, char ** argv)
     }
     if (use_camera) {
       std::vector<tukamukai::TraySpot> expected_sources;
-      if (solution && solver_order && !tray_file.empty()) {
+      // case_cells:=0 で 4×4 と分かったときは、8×8 用の置き場の割り当て（tray_file）を使わない
+      if (solution && solver_order && !tray_file.empty() && !(board_auto && case_cells == 4)) {
         const auto layout = read_tray_file(tray_file);
         std::vector<tukamukai::TraySpot> by_solver;
         std::string assignment_error;
