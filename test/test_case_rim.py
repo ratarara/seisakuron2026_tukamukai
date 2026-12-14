@@ -175,3 +175,41 @@ def test_black_l_without_case_is_ignored():
     cv2.line(img, (100, 100), (100, 520), (15, 15, 15), 8)
     cv2.line(img, (100, 100), (520, 100), (15, 15, 15), 8)
     assert locate_case(img, project, 8, CELL, INSET, RIM, 0.0, 0.0) is None
+
+
+def test_corners_without_dot():
+    from case_rim import corners_without_dot
+    # 8×8、今の格子の角 C0 のマスに円がない → 円のない角は C0 と C2
+    assert corners_without_dot(8, False) == [0, 2]
+    # C0 のマスに円がある → 円のない角は C1 と C3
+    assert corners_without_dot(8, True) == [1, 3]
+
+
+def test_shadow_on_far_side_does_not_turn_the_case():
+    # 奥の辺にも影（暗い帯）があって 3 辺が暗く見えても、白丸の角（円のない角）の中から選ぶので
+    # 90° 回った向きにならない（12/14 の実機で、奥の右を角にした）
+    corner, yaw = (0.03, 0.03), math.radians(2.0)
+    img = draw_case(8, corner, yaw)
+    r = rot(yaw)
+    s, o = 8 * CELL, -INSET
+    e = s + INSET
+    pts = np.array([to_px(np.asarray(corner) + r @ np.asarray(p))
+                    for p in [(e - RIM, o), (e, o), (e, e), (e - RIM, e)]], np.int32)
+    cv2.fillPoly(img, [pts], (40, 40, 40))   # 奥の辺（x が最大）の枠の上の面が影で暗い
+    got = locate_case(img, project, 8, CELL, INSET, RIM, 0.0, 0.0)
+    check(got, corner, yaw)
+
+
+def test_rim_pointing_to_a_dotted_corner_is_rejected():
+    # 12/14 の実機：右（辺 0）と奥（辺 1）が暗く見えて、奥の右の角 C1 を選んだ。C1 のマスには円がある
+    # ので、白丸の角 C0・C2 の中から選び直す（黒い 2 辺がはっきりしないので、yaw_ref に近い C0）
+    from case_rim import orient_by_rim, orient_by_rim_and_dots
+    scores = [0.9, 0.9, 0.1, 0.1]
+    assert orient_by_rim((0, 0), 0.0, 8, CELL, scores)[2] == 1   # 前の処理は C1 を選んでいた
+    corner, yaw, k, how = orient_by_rim_and_dots((0, 0), 0.0, 8, CELL, scores, [0, 2])
+    assert k == 0 and how == 'yaw_ref'
+    assert yaw == pytest.approx(0.0) and np.allclose(corner, (0, 0))
+    # 黒い 2 辺が白丸の角を指していれば、そちらを選ぶ（180° 回して置いたとき）
+    corner, yaw, k, how = orient_by_rim_and_dots(
+        (0, 0), 0.0, 8, CELL, [0.1, 0.9, 0.9, 0.1], [0, 2])
+    assert k == 2 and how == 'rim' and yaw == pytest.approx(math.pi)

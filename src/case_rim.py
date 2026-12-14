@@ -54,6 +54,48 @@ def rim_samples(corner, yaw, n, cell, inset, rim_width, side, count=24):
     return np.asarray(corner) + pts @ rot(yaw).T
 
 
+def corners_without_dot(n, fit_dot_at_origin, dot_at_origin=False):
+    """格子の 4 つの角 C0〜C3 のうち、角のマスの円のあり・なしが dot_at_origin と同じものの番号.
+
+    C0 = マス (0, 0)、C1 = (n-1, 0)、C2 = (n-1, n-1)、C3 = (0, n-1)。fit_dot_at_origin は、
+    今の格子の C0 のマスに円があるか（fit_dot_grid の dot_at_origin）。黒い 2 辺が交わる角のマスは
+    白丸（円がない、2026-12-14）。n が偶数なら、条件に合う角は対角の 2 つ
+    """
+    cells = [(0, 0), (n - 1, 0), (n - 1, n - 1), (0, n - 1)]
+    return [k for k, (i, j) in enumerate(cells)
+            if (((i + j) % 2 == 0) == fit_dot_at_origin) == dot_at_origin]
+
+
+def corner_frame(corner, yaw, n, cell, k):
+    """角 C_k をマス (0, 0) の角にした (角, 向き)."""
+    size = n * cell
+    ck = [(0.0, 0.0), (size, 0.0), (size, size), (0.0, size)][k]
+    return (np.asarray(corner) + rot(yaw) @ np.array(ck),
+            math.remainder(yaw + k * math.pi / 2, 2 * math.pi))
+
+
+def orient_by_rim_and_dots(corner, yaw, n, cell, scores, allowed, yaw_ref=0.0, dark=0.5):
+    """円の並びで絞った角 allowed から、黒い 2 辺が交わる角を選ぶ.
+
+    辺 k-1 と辺 k がいちばん暗く、残りの 2 辺との差が大きい角を選ぶ。黒い 2 辺がはっきりしなければ、
+    yaw_ref に近い向きの角を選ぶ。返り値: (角, 向き, k, 'rim' か 'yaw_ref')
+    """
+    best = None
+    for k in allowed:
+        pair = min(scores[(k - 1) % 4], scores[k])
+        others = max(scores[(k + 1) % 4], scores[(k + 2) % 4])
+        if pair >= dark and (best is None or pair - others > best[0]):
+            best = (pair - others, k)
+    if best is not None and best[0] > 0.15:
+        return corner_frame(corner, yaw, n, cell, best[1]) + (best[1], 'rim')
+    # 黒い 2 辺がはっきりしない：向きが yaw_ref にいちばん近い角
+
+    def turn_from_ref(k):
+        return abs(math.remainder(yaw + k * math.pi / 2 - yaw_ref, 2 * math.pi))
+    k = min(allowed, key=turn_from_ref)
+    return corner_frame(corner, yaw, n, cell, k) + (k, 'yaw_ref')
+
+
 def orient_by_rim(corner, yaw, n, cell, scores, dark=0.6, light=0.35):
     """4 辺の暗さ（0〜1）から黒い 2 辺が交わる角を選び、そこをマス (0, 0) の角にした (角, 向き) を返す.
 
@@ -273,11 +315,20 @@ def locate_case(bgr, project, n, cell, inset, rim_width, mark_z, rim_z, yaw_ref=
         scores = [is_dark_fraction(
             rim_samples(fit['corner'], fit['yaw'], n, cell, inset, rim_width, k))
             for k in range(4)]
-        o = orient_by_rim(fit['corner'], fit['yaw'], n, cell, scores)
-        if o is not None:
-            result = {'corner': o[0], 'yaw': o[1], 'method': 'dots+rim'}
+        # 黒い 2 辺が交わる角のマスは白丸（円がない）。円の並びで角を 2 つに絞り、黒い 2 辺で決める
+        allowed = corners_without_dot(n, fit['dot_at_origin'], dot_at_origin)
+        if allowed:
+            c, y, _, how = orient_by_rim_and_dots(
+                fit['corner'], fit['yaw'], n, cell, scores, allowed, yaw_ref)
+            result = {'corner': c, 'yaw': y,
+                      'method': 'dots+rim' if how == 'rim' else 'dots+parity'}
         else:
-            result = {'corner': fit['corner'], 'yaw': fit['yaw'], 'method': 'dots'}
+            # 円の並びの角と dot_at_origin が合わない（n が奇数で角が全部同じなど）：黒い 2 辺だけで
+            o = orient_by_rim(fit['corner'], fit['yaw'], n, cell, scores)
+            if o is not None:
+                result = {'corner': o[0], 'yaw': o[1], 'method': 'dots+rim'}
+            else:
+                result = {'corner': fit['corner'], 'yaw': fit['yaw'], 'method': 'dots'}
         result.update({'rim_scores': scores, 'dots_used': fit['used'], 'fit': fit,
                        'dots_px': dots_kept_px})
         return result
