@@ -104,6 +104,14 @@ NODE_ARGS = {
     ),
     'tf_wait_sec': ('5.0', float, 'fill_4x4 mode (tf): wait this long [s] for all pieces'),
     'tf_max_age_sec': ('5.0', float, 'fill_4x4 mode (tf): ignore tf older than this [s]'),
+    'observe2': (
+        'false', bool, 'fill_4x4 (camera): if the next piece is not seen at pose A, '
+        'look again at pose A2 (the waiting pieces on the right of the case)',
+    ),
+    'observe2_x': ('0.30', float, 'fill_4x4 (camera): hand x [m] at pose A2'),
+    'observe2_y': ('-0.17', float, 'fill_4x4 (camera): hand y [m] at pose A2'),
+    'observe2_z': ('0.30', float, 'fill_4x4 (camera): hand height [m] at pose A2'),
+    'observe2_yaw': ('-90.0', float, 'fill_4x4 (camera): hand yaw [deg] at pose A2'),
     'observe_x': ('0.30', float, 'fill_4x4 (camera): hand x [m] to look at the pieces'),
     'observe_y': ('0.17', float, 'fill_4x4 (camera): hand y [m] to look at the pieces'),
     'observe_z': ('0.30', float, 'fill_4x4 (camera): hand height [m] to look at the pieces'),
