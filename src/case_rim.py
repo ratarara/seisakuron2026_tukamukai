@@ -354,3 +354,73 @@ def locate_case(bgr, project, n, cell, inset, rim_width, mark_z, rim_z, yaw_ref=
         return None
     return {'corner': corner, 'yaw': yaw, 'method': 'rim+dots' if used else 'rim',
             'dots_used': used, 'rim': rim, 'dots_px': dots_kept_px}
+
+
+# ---------------------------------------------------------------------------------------------
+# 盤の大きさ（4×4 / 8×8）を見分ける（case_cells:=0、2026-12-14）
+# ---------------------------------------------------------------------------------------------
+
+def dot_coverage(corner, yaw, n, cell, dots, visible, dot_at_origin=False, tol=0.3, ring=2):
+    """n×n のケースがその位置にあるとしたときの、円の見え方を数える.
+
+    visible(x, y)：机の上の点が画像に写るか
+    返り値: (見つかった円の数, 写るはずの円の数, ケースの外（周り ring マス）で格子に乗る円の数)
+    """
+    pts = np.asarray(dots, dtype=float).reshape(-1, 2)
+    r = rot(yaw)
+    used = set()
+    if len(pts):
+        q = (pts - np.asarray(corner)) @ r / cell - 0.5
+        idx = np.round(q).astype(int)
+        ok = np.all(np.abs(q - idx) < tol, axis=1)
+        used = {tuple(x) for x in idx[ok]}
+    found = expected = outside = 0
+    for i in range(-ring, n + ring):
+        for j in range(-ring, n + ring):
+            if ((i + j) % 2 == 0) != dot_at_origin:
+                continue
+            inside = 0 <= i < n and 0 <= j < n
+            if not inside:
+                outside += (i, j) in used
+                continue
+            center = np.asarray(corner) + r @ (np.array([i + 0.5, j + 0.5]) * cell)
+            if not visible(center[0], center[1]):
+                continue
+            expected += 1
+            found += (i, j) in used
+    return found, expected, outside
+
+
+def board_size_ok(found, expected, outside, n, dot_at_origin=False, min_seen=0.6,
+                  min_found=0.5, max_outside=2):
+    """dot_coverage の結果から、n×n のケースとみなせるか.
+
+    - ケースの大部分（円の min_seen 以上）が画像に写っている
+    - 写るはずの円の min_found 以上が見つかった（先に置いたピースで隠れる分は許す）
+    - ケースの外に、同じ格子に乗る円がほとんどない（大きい盤の一部を小さい盤と見誤らない）
+    """
+    total = (n * n + int(dot_at_origin)) // 2
+    return (expected >= max(3, min_seen * total) and found >= min_found * expected
+            and outside <= max_outside)
+
+
+def guess_board_size(bgr, project, visible, cell, settings, rim_z, yaw_ref=0.0,
+                     dot_at_origin=False):
+    """画像のケースが 8×8 か 4×4 かを見分ける.
+
+    settings：{n: (inset, rim_width, mark_z)}。大きい n から試す（小さい盤の模様は大きい盤の一部にも
+    合うので）。visible(x, y, z)：机の上の点が画像に写るか
+    返り値: (n, locate_case の結果, dot_coverage の結果)。どれも合わなければ None
+    """
+    for n in sorted(settings, reverse=True):
+        inset, rim_width, mark_z = settings[n]
+        r = locate_case(bgr, project, n, cell, inset, rim_width, mark_z, rim_z, yaw_ref,
+                        dot_at_origin)
+        if r is None:
+            continue
+        dots = [p for p in (project(px, py, mark_z) for px, py in r['dots_px']) if p is not None]
+        cov = dot_coverage(r['corner'], r['yaw'], n, cell, dots,
+                           lambda x, y, z=mark_z: visible(x, y, z), dot_at_origin)
+        if board_size_ok(*cov, n, dot_at_origin):
+            return n, r, cov
+    return None

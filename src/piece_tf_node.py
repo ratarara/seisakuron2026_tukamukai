@@ -20,7 +20,7 @@ from collections import deque
 import json
 import math
 
-from case_rim import locate_case
+from case_rim import guess_board_size, locate_case
 import cv2
 from cv_bridge import CvBridge
 from geometry_msgs.msg import TransformStamped
@@ -68,19 +68,29 @@ class PieceTfNode(Node):
         # ケース（黒い円の模様）を探すか。マスの数（4×4 なら 4）、1 マスの大きさ [m]、
         # 円の面の高さ [m]（base_link から。すり鉢の底）、ケースの向きの目安 [deg]
         self.case_detect = self.declare_parameter('case_detect', True).value
+        # 0 なら自動：始めに 8×8・4×4 の順に円の並びを当てはめ、大きさを決める（2026-12-14）。
+        # 決まるまでは tf tukamukai_case を出さない。見分けた結果は ~/board に出す（decide_board）
         self.case_cells = self.declare_parameter('case_cells', 4).value
         self.case_cell = self.declare_parameter('case_cell_m', 0.020).value
         # 円の面（すり鉢の底）は机から 10 mm（2026-11-30 に定規で測った。#94）
         self.case_mark_z = self.declare_parameter('case_mark_z', 0.010).value
+        # 自動のときの円の面の高さ（8×8 は円がすり鉢の斜面にあり 7 mm、2026-12-14）
+        self.case_mark_z_by_cells = {
+            8: self.declare_parameter('case_mark_z_8x8', 0.007).value,
+            4: self.declare_parameter('case_mark_z_4x4', 0.010).value,
+        }
         self.case_yaw_ref = math.radians(self.declare_parameter('case_yaw_deg', 0.0).value)
         # 枠の上の面の 2 辺（手前と右）が黒い（2026-12-07）。黒い 2 辺が交わる角がマス (0, 0) の角。
         # 枠の外側の角から格子の角までの距離 [m]、枠の上の面の幅 [m]、枠の上の面の高さ [m]。
         # 負の値なら盤の大きさで決める（8×8 は外形 168・黒い帯 3 mm を 12/7 に実物で確認、4×4 は仮の値）
-        inset = self.declare_parameter('case_inset_m', -1.0).value
-        rim_width = self.declare_parameter('case_rim_width_m', -1.0).value
-        self.case_inset = inset if inset >= 0 else (0.004 if self.case_cells == 8 else 0.005)
-        self.case_rim_width = rim_width if rim_width > 0 else (
-            0.003 if self.case_cells == 8 else 0.005)
+        self.case_inset_param = self.declare_parameter('case_inset_m', -1.0).value
+        self.case_rim_width_param = self.declare_parameter('case_rim_width_m', -1.0).value
+        self.case_auto = self.case_cells == 0
+        # 自動のとき：同じ大きさが続けて board_confirm_frames 回見えたら決める
+        self.board_confirm = self.declare_parameter('board_confirm_frames', 3).value
+        self.board_streak = (None, 0)
+        if not self.case_auto:
+            self.set_case_cells(self.case_cells, self.case_mark_z)
         self.case_rim_z = self.declare_parameter('case_rim_z', 0.016).value
         # マス (0, 0) に円があるか（8×8・4×4 とも、ない）
         self.case_dot_at_origin = self.declare_parameter('case_dot_at_origin', False).value
@@ -94,12 +104,44 @@ class PieceTfNode(Node):
         self.image_pub = self.create_publisher(Image, '~/image', 1)
         # ケースを測った値（JSON）。カメラの取り付け位置の校正（camera_calib.py）が使う
         self.case_pub = self.create_publisher(String, '~/case', 10)
+        # case_cells:=0 のとき、見分けた盤の大きさ（JSON、decide_board）。fill_4x4 が読む
+        self.board_pub = self.create_publisher(String, '~/board', 10)
         self.image_frame = ''
         self.create_subscription(CameraInfo, self.info_topic, self.on_info, 1)
         self.create_subscription(Image, self.image_topic, self.on_image, 1)
         self.get_logger().info(
             f'listening to {self.image_topic}; publishing tf piece_<kind>_<n> '
             f'in {self.base_frame} (plane_z={self.plane_z:.3f} m)')
+
+    def case_settings(self, n):
+        """n×n の盤の (格子の角までの距離, 枠の黒い帯の幅) [m]（引数で決めていなければ盤の大きさで）."""
+        inset = self.case_inset_param if self.case_inset_param >= 0 else (
+            0.004 if n == 8 else 0.005)
+        rim_width = self.case_rim_width_param if self.case_rim_width_param > 0 else (
+            0.003 if n == 8 else 0.005)
+        return inset, rim_width
+
+    def set_case_cells(self, n, mark_z):
+        self.case_cells = n
+        self.case_mark_z = mark_z
+        self.case_inset, self.case_rim_width = self.case_settings(n)
+
+    def guess_board(self, bgr, camera):
+        """8×8・4×4 のどちらのケースが写っているか（case_rim.guess_board_size）."""
+        h, w = bgr.shape[:2]
+
+        def project(px, py, z):
+            pos = self.project(camera, px, py, z)
+            return None if pos is None else pos[:2]
+
+        def visible(x, y, z):
+            p = self.to_pixel(camera, (x, y), z)
+            return p is not None and 0 <= p[0] < w and 0 <= p[1] < h
+
+        settings = {n: (*self.case_settings(n), self.case_mark_z_by_cells[n]) for n in (8, 4)}
+        g = guess_board_size(bgr, project, visible, self.case_cell, settings, self.case_rim_z,
+                             self.case_yaw_ref, self.case_dot_at_origin)
+        return None if g is None else (g[0], g[2])
 
     def on_info(self, msg):
         self.K = np.array(msg.k, dtype=float).reshape(3, 3)
@@ -169,7 +211,13 @@ class PieceTfNode(Node):
                         self.send_tf(msg.header.stamp, name, pos, robot_yaw)
             self.draw(bgr, kind, yaw, cx, cy, cell_px, contour, label)
         if camera is not None and self.case_detect:
-            self.detect_case(bgr, camera, still, msg.header.stamp, raw)
+            if self.case_auto:
+                self.decide_board(bgr, camera, still, raw, msg.header.stamp)
+            if self.case_cells != 0:
+                self.detect_case(bgr, camera, still, msg.header.stamp, raw)
+            else:
+                cv2.putText(bgr, 'case: size not decided yet', (10, 50),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2)
         if status:
             cv2.putText(bgr, status, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
         out = self.bridge.cv2_to_imgmsg(bgr, encoding='bgr8')
@@ -192,6 +240,36 @@ class PieceTfNode(Node):
         dot = abs(float(np.dot(camera[1], prev[1])))
         turned = math.degrees(2 * math.acos(min(1.0, dot)))
         return moved <= self.still_m and turned <= self.still_deg
+
+    def decide_board(self, bgr, camera, still, raw, stamp):
+        """case_cells:=0：止まって撮った画像ごとに盤の大きさを見分ける.
+
+        同じ大きさが board_confirm_frames 回続いたら、その大きさでケースを探す（違う大きさが
+        続けて見えるまで変えない。ピースで円が隠れても変わらない）。~/board に、この画像での
+        見分けた結果（guess）と続いた回数（streak）、今の大きさ（cells）を出す
+        """
+        if not still:
+            return
+        g = self.guess_board(raw, camera)
+        n = 0 if g is None else g[0]
+        last, count = self.board_streak
+        self.board_streak = (n, count + 1 if n == last else 1)
+        streak = self.board_streak[1]
+        if n and streak >= self.board_confirm and n != self.case_cells:
+            found, expected, outside = g[1]
+            self.set_case_cells(n, self.case_mark_z_by_cells[n])
+            self.get_logger().info(
+                f'[case] board size: {n}x{n} (auto; dots {found}/{expected} in view, '
+                f'{outside} outside)')
+        if n == 0:
+            text = 'case size: ? (no 8x8 / 4x4 dot pattern)'
+        else:
+            text = f'case size: {n}x{n} ({min(streak, self.board_confirm)}/{self.board_confirm})'
+        cv2.putText(bgr, text, (10, 116), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 3)
+        cv2.putText(bgr, text, (10, 116), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 1)
+        self.board_pub.publish(String(data=json.dumps({
+            'stamp': Time.from_msg(stamp).nanoseconds * 1e-9, 'cells': int(self.case_cells),
+            'guess': int(n), 'streak': int(streak), 'confirm': int(self.board_confirm)})))
 
     def detect_case(self, bgr, camera, still, stamp, raw=None):
         """ケースを探して tf tukamukai_case を出す（case_rim.locate_case）.

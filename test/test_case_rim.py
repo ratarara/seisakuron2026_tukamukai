@@ -13,7 +13,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 from case_rim import (  # noqa: E402, I100
-    find_rim_corner, locate_case, orient_by_rim, refine_with_dots, rim_to_grid)
+    find_rim_corner, guess_board_size, locate_case, orient_by_rim, refine_with_dots,
+    rim_to_grid)
 
 SCALE = 2500.0            # px / m
 ORIGIN = (60.0, 60.0)     # 机の上の (0, 0) が写る画素
@@ -213,3 +214,62 @@ def test_rim_pointing_to_a_dotted_corner_is_rejected():
     corner, yaw, k, how = orient_by_rim_and_dots(
         (0, 0), 0.0, 8, CELL, [0.1, 0.9, 0.9, 0.1], [0, 2])
     assert k == 2 and how == 'rim' and yaw == pytest.approx(math.pi)
+
+
+# ---- 盤の大きさを見分ける（case_cells:=0） ----
+
+SETTINGS = {8: (INSET, RIM, 0.0), 4: (0.005, RIM, 0.0)}
+
+
+def visible_in(img):
+    h, w = img.shape[:2]
+
+    def visible(x, y, z):
+        px, py = to_px((x, y))
+        return 0 <= px < w and 0 <= py < h
+    return visible
+
+
+@pytest.mark.parametrize('yaw_deg', [0.0, 3.0, 90.0])
+def test_guess_8x8(yaw_deg):
+    yaw = math.radians(yaw_deg)
+    center = np.array([0.11, 0.11])
+    corner = center - rot(yaw) @ np.array([0.08, 0.08])
+    img = draw_case(8, corner, yaw, cable=True)
+    g = guess_board_size(img, project, visible_in(img), CELL, SETTINGS, 0.0)
+    assert g is not None and g[0] == 8
+    check(g[1], corner, yaw)
+
+
+def test_guess_8x8_with_pieces_put_first():
+    """先に置いたピース（手前の 2 行の半分、円 8 個）で隠れても 8×8."""
+    corner, yaw = (0.03, 0.03), math.radians(2.0)
+    covered = [(i, j) for i in range(2) for j in range(8)]
+    img = draw_case(8, corner, yaw, covered=covered)
+    g = guess_board_size(img, project, visible_in(img), CELL, SETTINGS, 0.0)
+    assert g is not None and g[0] == 8
+
+
+@pytest.mark.parametrize('yaw_deg', [0.0, -4.0, 180.0])
+def test_guess_4x4(yaw_deg):
+    yaw = math.radians(yaw_deg)
+    center = np.array([0.08, 0.08])
+    corner = center - rot(yaw) @ np.array([0.04, 0.04])
+    img = draw_case(4, corner, yaw, size=(420, 420), inset=0.005)
+    g = guess_board_size(img, project, visible_in(img), CELL, SETTINGS, 0.0)
+    assert g is not None and g[0] == 4
+    check(g[1], corner, yaw)
+
+
+def test_guess_part_of_8x8_is_not_4x4():
+    """8×8 の一部（5 マス分）しか写っていなければ、4×4 とは言わない."""
+    corner, yaw = (0.03, 0.03), 0.0
+    end = int(ORIGIN[0] + SCALE * 0.135)
+    img = draw_case(8, corner, yaw)[:end, :end]
+    g = guess_board_size(img, project, visible_in(img), CELL, SETTINGS, 0.0)
+    assert g is None
+
+
+def test_guess_nothing():
+    img = np.full((480, 640, 3), (170, 185, 200), np.uint8)
+    assert guess_board_size(img, project, visible_in(img), CELL, SETTINGS, 0.0) is None

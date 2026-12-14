@@ -3,8 +3,11 @@
 #   ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0   # 先にロボット（use_d435 は付けない）
 #   ros2 launch tukamukai main.launch.py board:=4x4                        # 中間発表の 4×4
 #   ros2 launch tukamukai main.launch.py board:=8x8                        # 最終発表の 8×8
+#   ros2 launch tukamukai main.launch.py board:=auto                       # ケースを見て決める
 #
-# - board（4x4 / 8x8）は必ず指定する（付けないと止まる）
+# - board（4x4 / 8x8 / auto）は必ず指定する（付けないと止まる）
+# - board:=auto：始めに撮影姿勢 B でケースを見て、黒い円の並びから 4×4 か 8×8 かを決める。
+#   8×8 のデモの設定（置き場を全部探す撮影姿勢など）のまま、4×4 なら先に置くピースはなし
 # - カメラ（camera_d415.launch.py）：付いている RealSense の型（D415 / D435）を USB から見分け、
 #   取り付け位置の初期値もその型の値にする（camera:=d415 / d435、mount_x:=... で変えられる）
 # - デモ：board:=4x4 なら demo_4x4.launch.py、8x8 なら demo_8x8.launch.py。どちらもデモの画面が自動で開く。
@@ -21,7 +24,12 @@ from launch.actions import (
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
-BOARDS = {'4x4': 'demo_4x4.launch.py', '8x8': 'demo_8x8.launch.py'}
+# board -> (起動ファイル, 渡す引数)
+BOARDS = {
+    '4x4': ('demo_4x4.launch.py', {}),
+    '8x8': ('demo_8x8.launch.py', {}),
+    'auto': ('demo_8x8.launch.py', {'case_cells': '0'}),
+}
 
 
 def launch_file(name):
@@ -32,7 +40,7 @@ def launch_file(name):
 def choose(context):
     board = LaunchConfiguration('board').perform(context)
     if board not in BOARDS:
-        raise RuntimeError(f"board must be 4x4 or 8x8 (got '{board}'). "
+        raise RuntimeError(f"board must be 4x4, 8x8 or auto (got '{board}'). "
                            'Example: ros2 launch tukamukai main.launch.py board:=8x8')
     actions = [LogInfo(msg=f'[main] {board} demo')]
     if LaunchConfiguration('camera_launch').perform(context) == 'true':
@@ -41,14 +49,16 @@ def choose(context):
             launch_arguments={'camera': LaunchConfiguration('camera')}.items()))
     actions.append(TimerAction(
         period=float(LaunchConfiguration('start_delay_sec').perform(context)),
-        actions=[IncludeLaunchDescription(launch_file(BOARDS[board]))]))
+        actions=[IncludeLaunchDescription(
+            launch_file(BOARDS[board][0]), launch_arguments=BOARDS[board][1].items())]))
     return actions
 
 
 def generate_launch_description():
     return LaunchDescription([
-        # 既定値なし：4x4 か 8x8 を必ず指定してもらう
-        DeclareLaunchArgument('board', description='which demo: 4x4 or 8x8 (required)'),
+        # 既定値なし：4x4・8x8・auto のどれかを必ず指定してもらう
+        DeclareLaunchArgument(
+            'board', description='which demo: 4x4, 8x8 or auto (look at the case; required)'),
         DeclareLaunchArgument(
             'camera', default_value='auto',
             description='camera model: auto (look at the USB devices), d415 or d435'),
