@@ -247,7 +247,7 @@ class PieceTfNode(Node):
             label += f' dots {r["dots_used"]}'
         cv2.putText(bgr, label, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
         cv2.putText(bgr, label, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 1)
-        if r['method'] == 'dots':
+        if r['method'] in ('dots', 'dots+parity'):
             cv2.putText(bgr, 'black rim not clear: corner chosen by case_yaw_deg', (10, 94),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
         if fit is None:
