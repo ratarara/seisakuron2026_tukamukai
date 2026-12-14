@@ -42,14 +42,17 @@ FILL_ARGS = {
     'observe_x': ('0.30', 'hand x [m] to look at the pieces (pose A)'),
     'observe_y': ('0.17', 'hand y [m] to look at the pieces (pose A)'),
     'observe_z': ('0.30', 'hand height [m] to look at the pieces (pose A)'),
+    'observe_yaw': ('-90.0', 'hand yaw [deg] at pose A'),
     'observe2': ('false', 'true: if the piece is not seen at pose A, look at pose A2 (right)'),
     'observe2_x': ('0.30', 'hand x [m] to look at the pieces on the right (pose A2)'),
     'observe2_y': ('-0.17', 'hand y [m] to look at the pieces on the right (pose A2)'),
     'observe2_z': ('0.30', 'hand height [m] to look at the pieces on the right (pose A2)'),
+    'observe2_yaw': ('-90.0', 'hand yaw [deg] at pose A2'),
     'prefill_count': ('0', 'put this many pieces (nearest to the base) in the case by hand first'),
     'show_x': ('0.31', 'hand x [m] to show the case at the end (pose B)'),
     'show_y': ('0.02', 'hand y [m] to show the case at the end (pose B)'),
     'show_z': ('0.30', 'hand height [m] to show the case at the end (pose B)'),
+    'show_yaw': ('-90.0', 'hand yaw [deg] at pose B'),
     'show_at_end': ('true', 'move to pose B at the end'),
     'observe_wait_sec': ('5.0', 'wait this long [s] for the next piece at pose A'),
     'refine_max_iter': ('2', 'look again from above the piece this many times (0 = off)'),
@@ -81,6 +84,8 @@ FILL_ARGS = {
     'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.04', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),
+    'case_wall': ('0.0', 'inset [m] from the outside corner of the case to cell (0, 0)'),
+    'down_elbow_min_deg': ('-135.0', 'elbow limit [deg] when the hand looks down'),
     'case_source': (
         'fixed', 'fixed = case_x / case_y, camera = find the black dots of the case first',
     ),
@@ -105,6 +110,36 @@ CASE_CELLS = 4
 CELL = 0.02
 
 
+def layout_lines_8x8(context, value):
+    """8×8（demo_8x8.launch.py）のときの表示."""
+    n = int(value('case_cells'))
+    cx, cy, wall = value('case_x'), value('case_y'), value('case_wall')
+    outer = n * CELL + 2 * wall
+    camera = LaunchConfiguration('case_source').perform(context) == 'camera'
+    prefill = int(value('prefill_count'))
+    lines = [
+        '',
+        f'========== {n}×{n} の準備 ==========',
+        '（ロボットの座標 [m]。x が前、y が左）',
+        f'ケース：外側の角（黒い 2 辺が交わる角、ロボットから見て手前の右）を ({cx:.3f}, {cy:.3f}) に。'
+        f'外形 {outer * 1000:.0f} mm 角で、x {cx:.3f}〜{cx + outer:.3f}、y {cy:.3f}〜{cy + outer:.3f}',
+    ]
+    if camera:
+        lines.append('        （case_source:=camera：始めに撮影姿勢 B でケースを見つけ、その位置と向きに'
+                     '置く。上の位置は目安で、数 cm ずれてもよい）')
+    if prefill > 0:
+        lines.append(f'先に置くピース：{prefill} 個。下に出る「[fill] put these ... by hand」の'
+                     '位置と向き（マス）に、ケースに置いてから始める')
+    lines += [
+        'ピース（ロボットが置く分）：ケースの左と右の置き場に。撮影姿勢 A（左）と A2（右）で、'
+        '確認用の画像に全部写っているかを見る。同じ色のグループ（赤・オレンジ・黄、水色・紺・紫）の'
+        'ピースどうしをくっつけない',
+        '==============================================',
+        '',
+    ]
+    return lines
+
+
 def layout_message(context):
     """起動したときに、ケースとピースを置く場所を表示する."""
     def value(name):
@@ -112,6 +147,8 @@ def layout_message(context):
 
     cx, cy = value('case_x'), value('case_y')
     dx, dy = value('ruler_dx'), value('ruler_dy')
+    if int(value('case_cells')) != CASE_CELLS:
+        return [LogInfo(msg='\n'.join(layout_lines_8x8(context, value)))]
     size = CASE_CELLS * CELL
 
     def ruler(x, y):
