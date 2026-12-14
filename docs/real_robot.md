@@ -362,6 +362,19 @@ ros2 launch tukamukai demo_4x4.launch.py case_source:=camera
 
 **確かめたこと（2026-11-30）**：ケースの写真 2 枚（4×4・8×8）で、格子がすり鉢にそろった（円 8/8 個・32/32 個）。Mock で、ずらしたケースの tf を出して `fill_4x4` を動かし、置く位置がそのケースに移って最後まで通った。**実機のカメラではまだ試していない。**
 
+#### デモの起動（`main.launch.py`、4×4 か 8×8 を選ぶ）
+
+```bash
+ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0   # ロボット（use_d435 は付けない）
+ros2 launch tukamukai main.launch.py board:=4x4                        # 4×4（中間発表）
+ros2 launch tukamukai main.launch.py board:=8x8                        # 8×8（最終発表）
+```
+
+- **`board` は必ず指定する**（`4x4` か `8x8`。付けないとエラーで止まる）
+- カメラ（`camera_d415.launch.py`）とデモ（`demo_4x4` か `demo_8x8`）をまとめて起動する。デモの画面は自動で開く
+- **カメラの型は USB から自動で見分け**（D415・D435）、**取り付け位置（mount）の初期値も型ごとの値**にする：D435 は 12/7 の (0.0155, 0.0114, 0.032)、D415 は 12/14 の (−0.002, 0.044, 0.032)。起動時に `[camera] D415  mount (x, y, z) = ...` と出る。型を決めるときは `camera:=d415`、取り付け位置を変えるときは `mount_x:=...`（カメラだけを起動するときも同じ）
+- デモの引数は、そのまま付けて渡せる（例：`board:=8x8 carry_speed:=0.04`）。カメラを別に起動しているときは `camera_launch:=false`
+
 #### 最終発表の 8×8（`demo_8x8.launch.py`）
 
 ```bash
