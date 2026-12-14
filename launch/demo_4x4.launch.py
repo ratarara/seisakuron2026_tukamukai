@@ -89,6 +89,9 @@ FILL_ARGS = {
     'case_y': ('-0.04', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),
     'case_wall': ('0.0', 'inset [m] from the outside corner of the case to cell (0, 0)'),
+    'tray_file': (
+        '', 'YAML of the waiting spots (camera: pick the piece near its assigned spot)',
+    ),
     'down_elbow_min_deg': ('-135.0', 'elbow limit [deg] when the hand looks down'),
     'case_source': (
         'fixed', 'fixed = case_x / case_y, camera = find the black dots of the case first',

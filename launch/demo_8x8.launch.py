@@ -10,12 +10,13 @@
 # 8×8 用の値（2026-12-14、docs/real_robot.md）：
 #   - 16 個のうち、土台に近い 4 個（I・I・J・O）は人が先にケースに置き、ロボットは 12 個を置く
 #     （prefill_count、#114）。ピースは 1 つの撮影姿勢に収まらないので、ケースの左右に置く
-#   - 撮影姿勢 A（左）・A2（右）：手首を 180° にして、画像の長い辺をロボットの前後に合わせる
-#     （石川さんの置き場 config/tray_8x8.yaml の片側 8 か所が 1 枚に写る計算。余裕は約 1 cm）
-#   - 撮影姿勢 B：8×8 のケース全体が写る位置（docs/notes/2026-12-07_8x8_case_view.md）
+#   - 撮影姿勢 A（左）・A2（右）と撮り直し：石川さんの計算（docs/fill_8x8_layout.md）。
+#     置き場 config/tray_8x8.yaml の 16 か所が、A か A2 に 1 cm 以上の余裕で写る
+#   - 撮影姿勢 B：カメラの真下が 8×8 のケースの中心に来る位置（12/7 の取り付け位置で計算）
 #   - ケースは始めにカメラで見つける（case_source:=camera、黒い円と枠の黒い 2 辺）
 #   - ケースの目安の位置・肘の制限・補正の設定は、石川さんの 8×8 の起動（docs/fill_8x8_layout.md）と同じ
-# 撮影姿勢の値は、カメラの公式の取り付け位置で計算したもの。実機では確認用の画像を見て合わせる。
+# 撮影姿勢の値は 12/7 のカメラの取り付け位置（mount 0.0155, 0.0114, 0.032）で計算したもの。
+# 実機では確認用の画像を見て合わせる。
 
 import os
 
@@ -34,17 +35,25 @@ DEFAULTS = {
     'case_y': ('-0.084', 'y [m] of the outside corner of the case'),
     'case_wall': ('0.004', 'inset [m] from the outside corner to cell (0, 0)'),
     'prefill_count': ('4', 'pieces put in the case by hand first (nearest to the base)'),
-    'observe_x': ('0.20', 'hand x [m] at pose A (pieces on the left)'),
-    'observe_y': ('0.12', 'hand y [m] at pose A'),
-    'observe_z': ('0.32', 'hand height [m] at pose A'),
-    'observe_yaw': ('180.0', 'hand yaw [deg] at pose A (long side of the image along x)'),
+    # 同じ種類が複数見えたら、この割り当ての置き場に近いものを選ぶ（左右をまたいで運ばない。#115）
+    'tray_file': (
+        os.path.join(get_package_share_directory('tukamukai'), 'config', 'tray_8x8.yaml'),
+        'YAML of the waiting spots (camera: pick the piece near its assigned spot)',
+    ),
+    # 撮影姿勢 A・A2 と撮り直し：石川さんの計算（docs/fill_8x8_layout.md、12/7 の取り付け位置）
+    'observe_x': ('0.189', 'hand x [m] at pose A (pieces on the left)'),
+    'observe_y': ('0.190', 'hand y [m] at pose A'),
+    'observe_z': ('0.33', 'hand height [m] at pose A'),
     'observe2': ('true', 'look at pose A2 (pieces on the right) if not found at pose A'),
-    'observe2_x': ('0.20', 'hand x [m] at pose A2'),
-    'observe2_y': ('-0.21', 'hand y [m] at pose A2'),
-    'observe2_z': ('0.32', 'hand height [m] at pose A2'),
-    'observe2_yaw': ('180.0', 'hand yaw [deg] at pose A2'),
-    'show_x': ('0.26', 'hand x [m] at pose B (the whole 8x8 case in view)'),
-    'show_y': ('0.032', 'hand y [m] at pose B'),
+    'observe2_x': ('0.189', 'hand x [m] at pose A2'),
+    'observe2_y': ('-0.190', 'hand y [m] at pose A2'),
+    'observe2_z': ('0.33', 'hand height [m] at pose A2'),
+    'refine_max_iter': ('1', 'look again from above the piece this many times'),
+    'refine_hand_yaw': ('observe', 'look again with the same hand yaw as pose A'),
+    'refine_z': ('0.246', 'hand height [m] when looking again from above'),
+    # 撮影姿勢 B：12/7 の取り付け位置で、カメラの真下が 8×8 のケースの中心 (0.22, 0.00) に来る位置
+    'show_x': ('0.244', 'hand x [m] at pose B (the whole 8x8 case in view)'),
+    'show_y': ('0.033', 'hand y [m] at pose B'),
     'show_z': ('0.32', 'hand height [m] at pose B'),
     'down_elbow_min_deg': ('-150.0', 'elbow limit [deg] (reach the pieces near the base)'),
     'comp_max_iter': ('4', 'max number of correction moves'),
