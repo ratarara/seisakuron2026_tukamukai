@@ -8,8 +8,9 @@
 # どの値も、起動するときに demo_4x4.launch.py と同じ名前で変えられる（例：carry_speed:=0.04）。
 #
 # 8×8 用の値（2026-12-14、docs/real_robot.md）：
-#   - 16 個のうち、土台に近い 4 個（I・I・J・O）は人が先にケースに置き、ロボットは 12 個を置く
-#     （prefill_count、#114）。ピースは 1 つの撮影姿勢に収まらないので、ケースの左右に置く
+#   - 16 個ともロボットが置く（2026-12-14。最初に 6 か所を一巡して全部覚えるようになり、見える範囲が
+#     広がったので、人が先に置く分はなしにした。前の 4 個を先に置くやり方は prefill_count:=4）。
+#     ピースはケースの左右に置く
 #   - 撮影姿勢 A（左）・A2（右）と撮り直し：石川さんの計算（docs/fill_8x8_layout.md）。
 #     置き場 config/tray_8x8.yaml の 16 か所が、A か A2 に 1 cm 以上の余裕で写る
 #   - 撮影姿勢 B：カメラの真下が 8×8 のケースの中心に来る位置（12/7 の取り付け位置で計算）
@@ -34,7 +35,7 @@ DEFAULTS = {
     'case_x': ('0.136', 'x [m] of the outside corner of the case (the black corner)'),
     'case_y': ('-0.084', 'y [m] of the outside corner of the case'),
     'case_wall': ('0.004', 'inset [m] from the outside corner to cell (0, 0)'),
-    'prefill_count': ('4', 'pieces put in the case by hand first (nearest to the base)'),
+    'prefill_count': ('0', 'pieces put in the case by hand first (nearest to the base)'),
     # 同じ種類が複数見えたら、この割り当ての置き場に近いものを選ぶ（左右をまたいで運ばない。#115）
     'tray_file': (
         os.path.join(get_package_share_directory('tukamukai'), 'config', 'tray_8x8.yaml'),
