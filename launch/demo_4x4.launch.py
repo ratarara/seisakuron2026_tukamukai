@@ -43,6 +43,7 @@ FILL_ARGS = {
     'observe_y': ('0.17', 'hand y [m] to look at the pieces (pose A)'),
     'observe_z': ('0.30', 'hand height [m] to look at the pieces (pose A)'),
     'observe_yaw': ('-90.0', 'hand yaw [deg] at pose A'),
+    'remember_pieces': ('true', 'remember the pieces seen and go straight to the next one'),
     'observe2': ('false', 'true: if the piece is not seen at pose A, look at pose A2 (right)'),
     'observe2_x': ('0.30', 'hand x [m] to look at the pieces on the right (pose A2)'),
     'observe2_y': ('-0.17', 'hand y [m] to look at the pieces on the right (pose A2)'),
