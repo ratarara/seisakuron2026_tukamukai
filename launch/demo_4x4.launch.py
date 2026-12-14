@@ -44,6 +44,15 @@ FILL_ARGS = {
     'observe_z': ('0.30', 'hand height [m] to look at the pieces (pose A)'),
     'observe_yaw': ('-90.0', 'hand yaw [deg] at pose A'),
     'remember_pieces': ('true', 'remember the pieces seen and go straight to the next one'),
+    'survey': ('false', 'first look around (left side to right side) and remember every piece'),
+    'survey_poses': (
+        '0.082,0.226,-110;0.184,0.154,-140;0.232,0.062,-165;'
+        '0.226,-0.082,145;0.154,-0.184,115;0.042,-0.236,85',
+        'survey poses "x,y,yaw;..." [m, deg] (hand looking down)',
+    ),
+    'survey_z': ('0.33', 'hand height [m] for the survey'),
+    'search': ('false', 'look at both sides of the robot if not seen at A / A2'),
+    'search_angles_deg': ('45', 'angles [deg] about the base for search (45 = beside the robot)'),
     'observe2': ('false', 'true: if the piece is not seen at pose A, look at pose A2 (right)'),
     'observe2_x': ('0.30', 'hand x [m] to look at the pieces on the right (pose A2)'),
     'observe2_y': ('-0.17', 'hand y [m] to look at the pieces on the right (pose A2)'),

@@ -1606,7 +1606,24 @@ struct ObserveConfig
   // 撮影姿勢で見たピースの種類と位置を覚えておき、次からは覚えている中にあれば撮影姿勢に行かずに
   // 直接つかみに行く（つかむ前に真上で撮り直して確かめる。refine_max_iter が 0 なら使わない）
   bool remember_pieces;
+  // A・A2 で見つからなければ、まわりを探す撮影姿勢（A を左へ、A2 を右へ、土台のまわりに回した位置）。
+  // 初期値は 45°（左右の真横）。真横より後ろは机がなく、ピースを置けないので見ない。名前は表示用（"A+45" など）
+  std::vector<HandPose> search_poses;
+  std::vector<std::string> search_names;
+  // 最初に一巡する撮影姿勢（survey）。空でなければ、A・A2・search の代わりにこれを使い、
+  // 始めに全部を見てピースを覚える（つかめる範囲 130〜300 mm を、左の真横から右の真横まで見る）
+  std::vector<HandPose> survey_poses;
+  std::vector<std::string> survey_names;
 };
+
+// 撮影姿勢 a を土台（base_link の z 軸）のまわりに deg 度回した姿勢（手の向きも同じだけ回す）
+HandPose rotate_about_base(const HandPose & a, const double deg)
+{
+  const double r = angles::from_degrees(deg);
+  return {a.x * std::cos(r) - a.y * std::sin(r), a.x * std::sin(r) + a.y * std::cos(r), a.z,
+    a.roll, a.pitch,
+    angles::to_degrees(angles::normalize_angle(angles::from_degrees(a.yaw + deg)))};
+}
 
 // 認識のノードが出す tf "tukamukai_case"（マス (0, 0) の外側の角と、ケースの向き）を、
 // min_stamp より後に撮った画像のものが来るまで（deadline まで）待って読む
@@ -1836,8 +1853,19 @@ bool run_fill_4x4_observe(
     frame = *found;
   }
   // 撮影姿勢 A（左の置き場）と A2（右の置き場）。置き場ごとに、最後に見たピースを覚えておく
-  std::vector<std::pair<const char *, HandPose>> poses{{"A", o.observe}};
-  if (o.use_observe2) {poses.emplace_back("A2", o.observe2);}
+  std::vector<std::pair<const char *, HandPose>> poses;
+  if (!o.survey_poses.empty()) {
+    for (size_t k = 0; k < o.survey_poses.size(); ++k) {
+      poses.emplace_back(o.survey_names[k].c_str(), o.survey_poses[k]);
+    }
+  } else {
+    poses.emplace_back("A", o.observe);
+    if (o.use_observe2) {poses.emplace_back("A2", o.observe2);}
+    // まわりを探す撮影姿勢は、A・A2 のあと（まだ見ていない撮影姿勢は、この順に見る）
+    for (size_t k = 0; k < o.search_poses.size(); ++k) {
+      poses.emplace_back(o.search_names[k].c_str(), o.search_poses[k]);
+    }
+  }
   std::vector<std::vector<tukamukai::DetectedPiece>> memory(poses.size());
   std::vector<bool> observed(poses.size(), false);
   // 覚えた位置でつかむ前に、真上で撮り直して確かめるので、撮り直しをしないなら覚えない
@@ -1870,7 +1898,21 @@ bool run_fill_4x4_observe(
             }
           }
           observed[k] = true;
-          const bool has_kind = std::any_of(
+          // となりの撮影姿勢にも写った同じピース（同じ種類で 2.5 cm 以内）は、新しく見た方だけ覚える
+          for (size_t j = 0; j < poses.size(); ++j) {
+            if (j == k) {continue;}
+            auto & other = memory[j];
+            other.erase(
+              std::remove_if(
+                other.begin(), other.end(), [&](const auto & o2) {
+                  return std::any_of(
+                    memory[k].begin(), memory[k].end(), [&](const auto & d) {
+                      return d.kind == o2.kind && std::hypot(d.x - o2.x, d.y - o2.y) < 0.025;
+                    });
+                }), other.end());
+          }
+          // kind が '\0'（一巡）なら、最初に撮れた画像で終わる
+          const bool has_kind = kind == '\0' || std::any_of(
             memory[k].begin(), memory[k].end(), [&](const auto & d) {return d.kind == kind;});
           if (has_kind) {break;}
         }
@@ -2035,6 +2077,24 @@ bool run_fill_4x4_observe(
       return false;
     };
 
+  // 最初に一巡して、つかめる範囲のピースを全部覚える（survey）
+  if (!o.survey_poses.empty() && remember) {
+    for (size_t k = 0; k < poses.size(); ++k) {
+      if (!look_at(k, '\0')) {return false;}
+      publish_seen(nullptr);
+    }
+    size_t total = 0;
+    std::string kinds;
+    for (const auto & seen : memory) {
+      total += seen.size();
+      for (const auto & d : seen) {
+        kinds += d.kind;
+      }
+    }
+    std::sort(kinds.begin(), kinds.end());
+    RCLCPP_INFO(logger, "[fill] survey: %zu pieces remembered (%s)", total, kinds.c_str());
+  }
+
   for (size_t i = 0; i < order.size(); ++i) {
     const auto & p = order[i];
     RCLCPP_INFO(logger, "[fill] ===== piece %zu / %zu : %c =====", i + 1, order.size(), p.kind);
@@ -2068,8 +2128,16 @@ bool run_fill_4x4_observe(
         for (size_t k = 0; k < poses.size(); ++k) {
           if (!observed[k]) {look_order.push_back(k);}
         }
+        // 見たことのある撮影姿勢を見直すのは、置きたい種類をどこでも覚えていないときだけ（人が
+        // 置き足したかもしれない）。覚えているが手首が届かないだけなら、見直さずに持ち替える
+        bool kind_known = false;
         for (size_t k = 0; k < poses.size(); ++k) {
-          if (observed[k] && remember) {look_order.push_back(k);}
+          for (const auto & d : memory[k]) {
+            kind_known = kind_known || d.kind == p.kind;
+          }
+        }
+        for (size_t k = 0; k < poses.size(); ++k) {
+          if (observed[k] && remember && !kind_known) {look_order.push_back(k);}
         }
         for (const size_t k : look_order) {
           if (!look_at(k, p.kind)) {return false;}
@@ -2100,9 +2168,9 @@ bool run_fill_4x4_observe(
       }
       if (!chosen) {
         RCLCPP_ERROR(
-          logger, "[fill] no %c piece found outside the case within %.1f s at %s. "
-          "Is the recognizer running? Is the piece in view?", p.kind,
-          o.settle_sec + o.wait_sec, o.use_observe2 ? "A and A2" : "A");
+          logger, "[fill] no %c piece found outside the case within %.1f s at %zu observation "
+          "poses. Is the recognizer running? Is the piece in view?", p.kind,
+          o.settle_sec + o.wait_sec, poses.size());
         if (!fresh) {
           RCLCPP_ERROR(
             logger, "[fill]   no tf from images taken after arriving at the observation pose "
@@ -2157,17 +2225,15 @@ bool run_fill_4x4_observe(
       RCLCPP_ERROR(logger, "[fill] stopped at piece %zu (%c)", i + 1, p.kind);
       return false;
     }
-    // つかんだピースを記憶から消す（撮り直す前の位置で、同じ種類のいちばん近いもの）
-    auto & seen = memory[source];
-    auto it = std::min_element(
-      seen.begin(), seen.end(), [&](const auto & a, const auto & b) {
-        const double da = a.kind == chosen->kind ?
-        std::hypot(a.x - chosen->x, a.y - chosen->y) : 1e9;
-        const double db = b.kind == chosen->kind ?
-        std::hypot(b.x - chosen->x, b.y - chosen->y) : 1e9;
-        return da < db;
-      });
-    if (it != seen.end() && it->kind == chosen->kind) {seen.erase(it);}
+    // つかんだピースを記憶から消す（撮り直す前の位置で、同じ種類の 2.5 cm 以内のもの。どの撮影姿勢でも）
+    for (auto & seen : memory) {
+      seen.erase(
+        std::remove_if(
+          seen.begin(), seen.end(), [&](const auto & d) {
+            return d.kind == chosen->kind &&
+                   std::hypot(d.x - chosen->x, d.y - chosen->y) < 0.025;
+          }), seen.end());
+    }
     publish_seen(nullptr);
   }
   RCLCPP_INFO(logger, "[fill] finished: all %zu pieces placed", order.size());
@@ -2380,7 +2446,7 @@ int main(int argc, char ** argv)
   const double tf_max_age_sec = node->get_parameter_or<double>("tf_max_age_sec", 5.0);
   // fill_4x4（piece_source:=camera）：撮影姿勢 A（置き場を見る）と B（ケースを見せる）。
   // 手を真下に向けた姿勢。2026-11-02 に、写る範囲と届くかを Mock で確かめた値（docs/real_robot.md）
-  const ObserveConfig observe_cfg{
+  ObserveConfig observe_cfg{
     {node->get_parameter_or<double>("observe_x", 0.30),
       node->get_parameter_or<double>("observe_y", 0.17),
       node->get_parameter_or<double>("observe_z", 0.30), -180.0, 0.0,
@@ -2406,7 +2472,62 @@ int main(int argc, char ** argv)
       node->get_parameter_or<double>("observe2_y", -0.17),
       node->get_parameter_or<double>("observe2_z", 0.30), -180.0, 0.0,
       node->get_parameter_or<double>("observe2_yaw", -90.0)},
-    node->get_parameter_or<bool>("remember_pieces", true)};
+    node->get_parameter_or<bool>("remember_pieces", true), {}, {}, {}, {}};
+  if (node->get_parameter_or<bool>("survey", false)) {
+    // 最初に一巡する撮影姿勢（手の x, y [m], 手の向き [deg] を ; で区切る。高さは survey_z）。
+    // 初期値は 12/14 に計算した 6 か所：カメラはハンドの中心から土台側へ約 45 mm（12/7 の取り付け）。
+    // 画像の長い辺がドーナツ（つかめる範囲、土台から 130〜300 mm）の幅の向きに近くなる手の向きで、
+    // 左の真横から右の真横まで、つかめる範囲を全部写す（ピースの端まで 3 cm の余裕を見て 100%）
+    const double z = node->get_parameter_or<double>("survey_z", 0.33);
+    std::stringstream ss(node->get_parameter_or<std::string>(
+        "survey_poses",
+        "0.082,0.226,-110;0.184,0.154,-140;0.232,0.062,-165;"
+        "0.226,-0.082,145;0.154,-0.184,115;0.042,-0.236,85"));
+    std::string item;
+    while (std::getline(ss, item, ';')) {
+      std::stringstream fields(item);
+      std::string f;
+      std::vector<double> v;
+      while (std::getline(fields, f, ',')) {
+        try {
+          v.push_back(std::stod(f));
+        } catch (const std::exception &) {
+        }
+      }
+      if (v.size() != 3) {
+        RCLCPP_ERROR(logger, "[fill] bad survey pose (x,y,yaw): %s", item.c_str());
+        continue;
+      }
+      observe_cfg.survey_poses.push_back({v[0], v[1], z, -180.0, 0.0, v[2]});
+      char name[16];
+      const double dir = angles::to_degrees(std::atan2(v[1], v[0]));
+      std::snprintf(name, sizeof(name), "%c%.0f", dir >= 0 ? 'L' : 'R', std::abs(dir));
+      observe_cfg.survey_names.push_back(name);
+    }
+  }
+  if (node->get_parameter_or<bool>("search", false)) {
+    // A を左へ、A2 を右へ、土台のまわりに search_angles_deg 度ずつ回した位置も見る
+    std::stringstream ss(node->get_parameter_or<std::string>("search_angles_deg", "45"));
+    std::string item;
+    std::vector<double> angles_deg;
+    while (std::getline(ss, item, ',')) {
+      try {
+        angles_deg.push_back(std::stod(item));
+      } catch (const std::exception &) {
+      }
+    }
+    for (const double d : angles_deg) {
+      char name[32];
+      std::snprintf(name, sizeof(name), "A%+.0f", d);
+      observe_cfg.search_poses.push_back(rotate_about_base(observe_cfg.observe, d));
+      observe_cfg.search_names.push_back(name);
+      if (observe_cfg.use_observe2) {
+        std::snprintf(name, sizeof(name), "A2%+.0f", -d);
+        observe_cfg.search_poses.push_back(rotate_about_base(observe_cfg.observe2, -d));
+        observe_cfg.search_names.push_back(name);
+      }
+    }
+  }
   // tf を受け取り始めるのは時間がかかるので、最初に作っておく
   const auto tf_buffer = std::make_shared<tf2_ros::Buffer>(node->get_clock());
   const auto tf_listener = std::make_shared<tf2_ros::TransformListener>(*tf_buffer, node, false);

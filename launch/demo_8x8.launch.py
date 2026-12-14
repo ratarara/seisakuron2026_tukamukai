@@ -48,6 +48,10 @@ DEFAULTS = {
     'observe2_x': ('0.189', 'hand x [m] at pose A2'),
     'observe2_y': ('-0.190', 'hand y [m] at pose A2'),
     'observe2_z': ('0.33', 'hand height [m] at pose A2'),
+    # 最初に、左の真横から右の真横まで 6 か所を一巡して、つかめる範囲（土台から 130〜300 mm）の
+    # ピースを全部覚える。そのあとは覚えたピースに直行する。腕が横へ振れるので、まわりに物や人がない
+    # ようにする（後ろは机がないので見ない）
+    'survey': ('true', 'first look around (left side to right side) and remember every piece'),
     'refine_max_iter': ('1', 'look again from above the piece this many times'),
     'refine_hand_yaw': ('observe', 'look again with the same hand yaw as pose A'),
     'refine_z': ('0.246', 'hand height [m] when looking again from above'),
