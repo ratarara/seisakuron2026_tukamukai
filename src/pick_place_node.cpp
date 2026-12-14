@@ -1268,10 +1268,12 @@ bool run_pick_move(
 class PlanReporter
 {
 public:
+  // solution の先頭 offset 個は、人が先に置いておいたピース（はじめから置いたものとして出す）
   void start(
     const rclcpp::Node::SharedPtr & node, int rows, int cols,
-    const std::vector<tukamukai::Placement> & solution)
+    const std::vector<tukamukai::Placement> & solution, int offset = 0)
   {
+    offset_ = offset;
     pub_ = node->create_publisher<std_msgs::msg::String>(
       "/tukamukai/plan", rclcpp::QoS(1).transient_local());
     char buf[64];
@@ -1292,15 +1294,18 @@ public:
     update(-1, 0, "ready");
   }
 
-  // 何も start していなければ何もしない（fill_4x4 以外のモード）
+  // 何も start していなければ何もしない（fill_4x4 以外のモード）。current・done はロボットが
+  // 置くピースの中での番号・数（先に置いたピースの分は、ここで足す）
   void update(int current, int done, const std::string & phase)
   {
     current_ = current;
     done_ = done;
     if (!pub_) {return;}
     std_msgs::msg::String msg;
-    msg.data = "{" + pieces_ + ", \"current\": " + std::to_string(current) + ", \"done\": " +
-      std::to_string(done) + ", \"phase\": \"" + phase + "\"}";
+    msg.data = "{" + pieces_ + ", \"current\": " +
+      std::to_string(current < 0 ? -1 : current + offset_) + ", \"done\": " +
+      std::to_string(done + offset_) + ", \"prefilled\": " + std::to_string(offset_) +
+      ", \"phase\": \"" + phase + "\"}";
     pub_->publish(msg);
   }
 
@@ -1312,6 +1317,7 @@ private:
   std::string pieces_;
   int current_ = -1;
   int done_ = 0;
+  int offset_ = 0;
 };
 
 PlanReporter & plan_reporter()
@@ -2251,12 +2257,60 @@ int main(int argc, char ** argv)
     // ソルバーの出した順。決め打ちの置き場（tray_file なし）は、この順で種類を割り当てる
     // （docs/real_robot.md の表・図と同じ並び。置く順番を変えても置き場の並びは変えない）
     const auto solver_order = solution;
+    // 人が先に置いておくピース（2026-12-14）：置く位置（取っ手）が土台に近い順に prefill_count 個。
+    // 8×8 のいちばん手前の行の I 2 個は土台から約 0.16 m、次の J・O は約 0.19 m と近く、肘の制限で
+    // 届きにくい。ロボットは残りを置く。置く順番は、先に置いたピースのマスを壁として計算し直す
+    const int prefill_count =
+      static_cast<int>(node->get_parameter_or<int64_t>("prefill_count", 0));
+    std::vector<tukamukai::Placement> prefilled;
+    std::set<tukamukai::Cell> filled;
+    if (solution && prefill_count > 0) {
+      std::vector<size_t> idx(solution->size());
+      for (size_t i = 0; i < idx.size(); ++i) {
+        idx[i] = i;
+      }
+      const auto radius = [&](size_t i) {
+          const auto t = tukamukai::placement_in_robot((*solution)[i], frame);
+          return std::hypot(t.x, t.y);
+        };
+      std::stable_sort(
+        idx.begin(), idx.end(), [&](size_t a, size_t b) {return radius(a) < radius(b);});
+      const size_t k = std::min(static_cast<size_t>(prefill_count), idx.size());
+      std::vector<bool> take(solution->size(), false);
+      std::string text;
+      for (size_t n = 0; n < k; ++n) {
+        const auto & p = (*solution)[idx[n]];
+        take[idx[n]] = true;
+        prefilled.push_back(p);
+        filled.insert(p.cells.begin(), p.cells.end());
+        const auto t = tukamukai::placement_in_robot(p, frame);
+        char line[200];
+        std::snprintf(
+          line, sizeof(line),
+          "\n  %c  handle (%.3f, %.3f) yaw %.0f deg  (%.3f m from the base)  cells",
+          p.kind, t.x, t.y, angles::to_degrees(t.yaw), std::hypot(t.x, t.y));
+        text += line;
+        for (const auto & cell : p.cells) {
+          std::snprintf(line, sizeof(line), " (%d,%d)", cell.row, cell.col);
+          text += line;
+        }
+      }
+      std::vector<tukamukai::Placement> rest;
+      for (size_t i = 0; i < solution->size(); ++i) {
+        if (!take[i]) {rest.push_back((*solution)[i]);}
+      }
+      *solution = rest;
+      RCLCPP_INFO(
+        logger, "[fill] put these %zu pieces in the case by hand before starting "
+        "(prefill_count; the robot places the other %zu):%s\n%s", k, rest.size(), text.c_str(),
+        tukamukai::render(case_cells, case_cells, prefilled).c_str());
+    }
     // 置く順番（#91）。walls_first：枠や置いたピースに両側から挟まれるすき間に入れる回数が
     // 少なくなる順（角から詰める）。solver：ソルバーが出した順のまま
     const std::string place_order =
       node->get_parameter_or<std::string>("place_order", "walls_first");
     if (solution && place_order == "walls_first") {
-      *solution = tukamukai::order_walls_first(case_cells, case_cells, *solution);
+      *solution = tukamukai::order_walls_first(case_cells, case_cells, *solution, filled);
     } else if (solution && place_order != "solver") {
       RCLCPP_ERROR(
         logger, "[fill] unknown place_order: %s (walls_first / solver)", place_order.c_str());
@@ -2264,7 +2318,7 @@ int main(int argc, char ** argv)
     }
     if (solution) {
       // 置く順番と、置くときに挟まれる軸の数（0〜2。2 は上下・左右とも挟まれて入れにくい）
-      std::set<tukamukai::Cell> occupied;
+      std::set<tukamukai::Cell> occupied = filled;
       std::string text;
       for (size_t i = 0; i < solution->size(); ++i) {
         const auto & p = (*solution)[i];
@@ -2285,7 +2339,11 @@ int main(int argc, char ** argv)
       }
       RCLCPP_INFO(logger, "[fill] place order (%s):%s", place_order.c_str(), text.c_str());
       // デモの画面に解を出す（demo_view.py）。置く順番に並べ替えたあとの順
-      plan_reporter().start(node, case_cells, case_cells, *solution);
+      // 先に置いたピースは、はじめから置いたものとして先頭に入れる
+      std::vector<tukamukai::Placement> shown = prefilled;
+      shown.insert(shown.end(), solution->begin(), solution->end());
+      plan_reporter().start(
+        node, case_cells, case_cells, shown, static_cast<int>(prefilled.size()));
     }
     std::optional<std::vector<PickSpot>> spots;
     const bool use_camera = (piece_source == "camera");

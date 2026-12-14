@@ -112,6 +112,10 @@ NODE_ARGS = {
     'observe2_y': ('-0.17', float, 'fill_4x4 (camera): hand y [m] at pose A2'),
     'observe2_z': ('0.30', float, 'fill_4x4 (camera): hand height [m] at pose A2'),
     'observe2_yaw': ('-90.0', float, 'fill_4x4 (camera): hand yaw [deg] at pose A2'),
+    'prefill_count': (
+        '0', int, 'fill_4x4: put this many pieces (nearest to the base) in the case by hand '
+        'before starting; the robot places the rest',
+    ),
     'observe_x': ('0.30', float, 'fill_4x4 (camera): hand x [m] to look at the pieces'),
     'observe_y': ('0.17', float, 'fill_4x4 (camera): hand y [m] to look at the pieces'),
     'observe_z': ('0.30', float, 'fill_4x4 (camera): hand height [m] to look at the pieces'),
