@@ -50,6 +50,7 @@ DEFAULTS = {
     'observe2_z': ('0.33', 'hand height [m] at pose A2'),
     'refine_max_iter': ('1', 'look again from above the piece this many times'),
     'refine_hand_yaw': ('observe', 'look again with the same hand yaw as pose A'),
+    'refine_stop_on_fail': ('false', 'if not seen from above, grasp at the observed position'),
     'refine_z': ('0.246', 'hand height [m] when looking again from above'),
     # 撮影姿勢 B：12/7 の取り付け位置で、カメラの真下が 8×8 のケースの中心 (0.22, 0.00) に来る位置
     'show_x': ('0.244', 'hand x [m] at pose B (the whole 8x8 case in view)'),
