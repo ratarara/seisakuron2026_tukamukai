@@ -145,6 +145,10 @@ NODE_ARGS = {
     'refine_stop_on_fail': (
         'true', bool, 'fill_4x4 (camera): stop at the piece if refinement fails',
     ),
+    'refine_hand_yaw': (
+        'grasp', str, 'fill_4x4 (camera): grasp = current grasp yaw, observe = observation yaw',
+    ),
+    'refine_z': ('0.0', float, 'fill_4x4 (camera): refinement hand height (0 = pick_z + lift)'),
     'grasp_check_min_deg': (
         '0.0', float, 'stop if the finger angle after grasping is below this [deg] '
         '(empty hand). 0 = only print the angle',

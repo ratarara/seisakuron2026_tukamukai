@@ -63,6 +63,39 @@ ros2 launch tukamukai pick_place.launch.py mode:=fill_4x4 piece_source:=tray cas
 
 **Mock（2026-12-07）**：この yaml（ずらす前の値。T 0.12、Z 0.17、J 0.21、L 0.26）で **16 個とも最後まで置けた**。すき間を空けるため 5 mm ずらした今の値では、まだ Mock を通していない。
 
+## カメラありの撮影範囲
+
+8×8 のカメラありでは、撮影姿勢 A・A2 を左右に分ける。次の計算はカラー画像 640×480、画角 横 54.6°・縦 42.3°、12/7 の取り付け (0.0155, 0.0114, 0.032) m と D435 のねじから camera_link までの変換を使った。手の姿勢は真下、画像下がロボット前、画像右がロボット左。
+
+手の位置を A=(0.189, 0.190, 0.330) m、A2=(0.189, -0.190, 0.330) m にすると、カメラ中心はそれぞれ約 (0.165, 0.157, 0.287)、(0.165, -0.223, 0.287) m。机面への写る半幅は前後約 0.111 m、左右約 0.149 m。画像端から 1 cm 内側に取ると、前後は約 0.064〜0.266 m、A の左右は約 0.018〜0.296 m、A2 は約 -0.372〜-0.074 m。
+
+従って、`tray_8x8.yaml` の全16置き場（前後 x=0.07〜0.265 m、左右 |y|=0.124〜0.204 m）は、対応する A または A2 に 1 cm 以上の余裕を持って入る。実画像の歪み、取っ手の高さ、機体差があるため、表示画像でも確認する。
+
+## 起動（8×8、カメラあり）
+
+ロボット、カメラ、ノードを別々に起動する。ケースの角の引数は外側の角で、`case_wall` を足したマス (0,0) の端が固定座標になる。カメラ認識の `tukamukai_case` は既に壁の内側へ `case_inset_m=0.004` m 進んだマス (0,0) の端を出すため、`case_source:=camera` では `case_wall` を二重に足さない。両方の座標の意味は一致する。
+
+```bash
+# ① CRANE-X7 と D435 を起動
+ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0
+ros2 launch tukamukai camera_d415.launch.py camera:=d435 \
+  mount_x:=0.0155 mount_y:=0.0114 mount_z:=0.032
+
+# ② 8×8 の認識と敷き詰め（人が4個をケースに入れ、残りをカメラで探す）
+ros2 launch tukamukai demo_4x4.launch.py case_cells:=8 case_source:=camera \
+  observe_x:=0.189 observe_y:=0.190 observe_z:=0.33 \
+  observe2:=true observe2_x:=0.189 observe2_y:=-0.190 observe2_z:=0.33 \
+  case_x:=0.136 case_y:=-0.084 case_wall:=0.004 \
+  tray_file:=$(ros2 pkg prefix tukamukai)/share/tukamukai/config/tray_8x8.yaml \
+  prefill_count:=4 refine_max_iter:=1 refine_hand_yaw:=observe refine_z:=0.246 \
+  fill_lift_dz:=0.14 planar_tol_deg:=10.0 \
+  comp_stop_on_fail:=false refine_stop_on_fail:=false step_by_step:=true
+```
+
+`refine_z:=0.246` は手首付け根の高さ。カメラがピースを画面に保てるよう、撮り直し位置を通常の `pick_z + fill_lift_dz` より上げる。撮影姿勢の高さ 0.33 では、平らな腕の形で手首の曲げが約 -88.8°（限界 ±90°）になり余裕が小さい。実機で届かなければ 0.30〜0.31 に下げる。`refine_hand_yaw:=observe` では撮影姿勢 A と同じ -90° で位置を測り、つかむ向きへの変更は手首だけで行う。`planar_tol_deg` と `fill_lift_dz` も demo launch から渡せる。
+
+同じ種類が複数見えた場合は、`tray_file` をカメラなしのときと同様にソルバー順へ割り当て、その置き場に最も近く、手首の向きが届く検出結果を選ぶ。左右の置き場を取り違えて土台の前を横切るのを避ける。
+
 ## Mock で届くか確かめた結果（2026-12-07）
 
 `hand_down`（`down_z:=0.106`）で、手を真下に向けて下ろせるかを見た。今の肘の制限（`down_elbow_min_deg` -135°、`fill_4x4` も同じ）では、**土台から約 0.20 m より近い点に届かない**。肘の制限を -145° まで広げると届く（肘の関節の限界は -161°、`crane_x7_description`）。
