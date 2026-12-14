@@ -113,6 +113,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_tray_layout test/test_tray_layout.cpp)
   target_link_libraries(test_tray_layout tukamukai_geometry)
 
+  ament_add_gtest(test_planar_ik test/test_planar_ik.cpp)
+  target_link_libraries(test_planar_ik tukamukai_geometry)
+
   # Python の処理（ケースの黒い円の並び、src/case_dots.py）
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_case_dots test/test_case_dots.py)
