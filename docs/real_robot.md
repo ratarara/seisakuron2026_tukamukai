@@ -35,6 +35,22 @@ colcon build --symlink-install --packages-select crane_x7_control
 - 外すときは `git apply -R`（同じパッチ）
 - `crane_x7_ros` を `git pull` で更新して `git apply --check` が失敗したら、`crane_x7_hardware.cpp` の `START_I_GAIN` まわりを手で直します
 
+## 実機を始めたら最初にやること（毎回）
+
+**カメラと実機の型を、起動の引数に合わせてから動かす。理由：型が違うと動かないから。**
+
+ハンドのカメラ（D435 か D415）とロボット（USB の変換器）は、週によって違うものが付いている。
+
+- 2026-12-14：D435 のつもりで `camera:=d435` で起動したら、付いていたのは D415 で、`No RealSense devices were found!` のまま画像が出なかった
+- ロボットの USB の変換器も毎回違う（11/30 `FT3HLLGJ`、12/7 `FT3HLGD9`、12/14 `FT3M9Y7C`）。`/dev/ttyUSB0`・`1` の番号も抜き差しで変わり、違うと①が起動しない
+
+| 順 | 確かめること | コマンド | 合わせる引数 |
+|---|---|---|---|
+| 1 | カメラの型 | `lsusb \| grep 8086` | `8086:0b07` → D435（`camera:=d435`）、`8086:0ad3` → D415（`camera:=d415`）。何も出なければ USB 3 のポートに挿し直す |
+| 2 | ロボットの変換器 | `ls -l /dev/serial/by-id/` | `port_name:=/dev/serial/by-id/usb-FTDI_..._<番号>-if00-port0` |
+| 3 | 前回と同じ組み合わせか | 1・2 の結果 | 違えば、カメラの取り付け位置（`mount_x` `mount_y` `mount_z`）を合わせ直す（[tests/2026-12-07_camera_4x4.md](tests/2026-12-07_camera_4x4.md) の「カメラの取り付け位置の合わせ方」） |
+| 4 | 画像が来ているか | `ros2 topic hz /camera/color/image_raw` | 来ていなければ、カメラの USB（USB 2 だと画像が壊れる）を確かめる |
+
 ## 1. ロボットをつなぐ
 
 1. まわりに人や物がないことを確かめる
