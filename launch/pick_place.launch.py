@@ -108,6 +108,24 @@ NODE_ARGS = {
         'true', bool, 'fill_4x4 (camera): remember the pieces seen at the observation poses and '
         'go straight to the next one (checked from above before grasping)',
     ),
+    'survey': (
+        'false', bool, 'fill_4x4 (camera): first look at all survey poses (left side to '
+        'right side of the robot) and remember every piece, instead of poses A / A2',
+    ),
+    'survey_poses': (
+        '0.082,0.226,-110;0.184,0.154,-140;0.232,0.062,-165;'
+        '0.226,-0.082,145;0.154,-0.184,115;0.042,-0.236,85', str,
+        'fill_4x4 (camera): survey poses "x,y,yaw;..." [m, deg] (hand looking down)',
+    ),
+    'survey_z': ('0.33', float, 'fill_4x4 (camera): hand height [m] for the survey'),
+    'search': (
+        'false', bool, 'fill_4x4 (camera): if the piece is not seen at A / A2, also look around '
+        '(A and A2 turned about the base by search_angles_deg). The arm swings to the sides',
+    ),
+    'search_angles_deg': (
+        '45', str, 'fill_4x4 (camera): angles [deg] for search (45 = right beside the robot; '
+        'not behind it: there is no table)',
+    ),
     'observe2': (
         'false', bool, 'fill_4x4 (camera): if the next piece is not seen at pose A, '
         'look again at pose A2 (the waiting pieces on the right of the case)',
