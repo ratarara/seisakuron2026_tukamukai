@@ -26,6 +26,7 @@
 #include <future>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -51,6 +52,7 @@
 #include "tukamukai/grasp_yaw.hpp"
 #include "tukamukai/piece_assignment.hpp"
 #include "tukamukai/place_order.hpp"
+#include "tukamukai/planar_ik.hpp"
 #include "tukamukai/solver.hpp"
 #include "tukamukai/tray_layout.hpp"
 
@@ -127,6 +129,9 @@ public:
     "crane_x7_upper_arm_revolute_part_twist_joint";  // 上腕のねじり
   inline static const char * const kElbowJoint =
     "crane_x7_upper_arm_revolute_part_rotate_joint";  // 肘
+  inline static const char * const kShoulderTiltJoint =
+    "crane_x7_shoulder_revolute_part_tilt_joint";
+  inline static const char * const kWristBendJoint = "crane_x7_lower_arm_revolute_part_joint";
   inline static const char * const kForearmTwistJoint =
     "crane_x7_lower_arm_fixed_part_joint";  // 前腕のねじり
   inline static const char * const kWristJoint = "crane_x7_wrist_joint";  // 手首の回転（関節 7）
@@ -657,11 +662,10 @@ public:
     auto state = move_group_arm_->getCurrentState(2.0);
     if (!state) {return nullptr;}
 
-    // IK の出発点：ねじりを 0、根本を手の方向に向けた形（解がこの近くで見つかりやすい）
-    state->setVariablePosition(kPanJoint, std::atan2(pose.position.y, pose.position.x));
-    state->setVariablePosition(kTwistJoint, 0.0);
-    state->setVariablePosition(kForearmTwistJoint, 0.0);
-
+    const auto flat = tukamukai::planar_joints(
+      pose.position.x, pose.position.y, pose.position.z,
+      elbow_limit_enabled_ ? elbow_min_ : -M_PI,
+      elbow_limit_enabled_ ? elbow_max_ : M_PI);
     geometry_msgs::msg::Pose preferred = pose;
     tf2::Quaternion q_preferred;
     q_preferred.setRPY(
@@ -679,10 +683,26 @@ public:
                std::abs(s->getVariablePosition(kForearmTwistJoint)) <= tol &&
                (!elbow_limit_enabled_ || (elbow >= elbow_min_ && elbow <= elbow_max_));
       };
-    if (!state->setFromIK(state->getJointModelGroup("arm"), preferred, 1.0, acceptable)) {
+    auto * group = state->getJointModelGroup("arm");
+    if (!flat) {
+      state->setVariablePosition(kPanJoint, std::atan2(pose.position.y, pose.position.x));
+      state->setVariablePosition(kTwistJoint, 0.0);
+      state->setVariablePosition(kForearmTwistJoint, 0.0);
+      if (state->setFromIK(group, preferred, 1.0, acceptable)) {return state;}
       return nullptr;
     }
-    return state;
+    for (int attempt = 0; attempt < 6; ++attempt) {
+      const double sign = attempt % 2 == 0 ? 1.0 : -1.0;
+      const double delta = attempt == 0 ? 0.0 : sign * angles::from_degrees(2.0 * attempt);
+      state->setVariablePosition(kPanJoint, std::atan2(pose.position.y, pose.position.x));
+      state->setVariablePosition(kShoulderTiltJoint, flat->shoulder + delta);
+      state->setVariablePosition(kElbowJoint, flat->elbow - delta);
+      state->setVariablePosition(kWristBendJoint, flat->wrist);
+      state->setVariablePosition(kTwistJoint, 0.0);
+      state->setVariablePosition(kForearmTwistJoint, 0.0);
+      if (state->setFromIK(group, preferred, 1.0, acceptable)) {return state;}
+    }
+    return nullptr;
   }
 
   // 手の向きの候補のうち、手が届く最初のものを選ぶ（腕は動かさない）。
@@ -1522,6 +1542,8 @@ struct ObserveConfig
   int refine_max_iter;
   double refine_max_shift;  // 撮り直しで、これより遠くに見えたピースは別のものとみなす [m]
   double refine_done;       // 直す量がこれより小さくなったら撮り直しをやめる [m]
+  std::string refine_hand_yaw;
+  double refine_z;
   // 始めに撮影姿勢 B でケースを撮り、認識のノードが出す tf tukamukai_case の位置に置くか
   // （case_source:=camera）。false なら case_x・case_y・case_yaw_deg の位置
   bool case_from_camera;
@@ -1585,10 +1607,17 @@ bool refine_from_above(
         return false;
       }
       RCLCPP_WARN(logger, "[refine] %s; continuing with initial estimate", reason);
+      if (o.refine_hand_yaw == "observe" &&
+        !robot.rotate_wrist_to(yaw.pick_hand, logger))
+      {
+        return false;
+      }
       return true;
     };
   for (int iter = 0; iter < o.refine_max_iter; ++iter) {
-    const HandPose hover{m.pick_x, m.pick_y, c.pick_z + c.dz, -180.0, 0.0, yaw.pick_hand};
+    const double observe_yaw = o.refine_hand_yaw == "observe" ? o.observe.yaw : yaw.pick_hand;
+    const double hover_z = o.refine_z > 0.0 ? o.refine_z : c.pick_z + c.dz;
+    const HandPose hover{m.pick_x, m.pick_y, hover_z, -180.0, 0.0, observe_yaw};
     if (!robot.move_arm_planar(to_pose(hover), c.planar_tol_deg, logger, "look from above")) {
       return failed("could not move above the piece (planar motion failed)");
     }
@@ -1633,6 +1662,11 @@ bool refine_from_above(
       std::abs(turn) < 20.0 ? "" : ", yaw not used");
     m = next;
     yaw = next_yaw;
+    if (o.refine_hand_yaw == "observe" &&
+      !robot.rotate_wrist_to(yaw.pick_hand, logger))
+    {
+      return false;
+    }
     if (best_dist < o.refine_done) {return true;}
   }
   return true;
@@ -1644,7 +1678,8 @@ bool run_fill_4x4_observe(
   PickAndPlace & robot, const rclcpp::Logger & logger, const rclcpp::Node::SharedPtr & node,
   const tf2_ros::Buffer & buffer, tukamukai::CaseFrame frame,
   const std::vector<tukamukai::Placement> & solution, const ObserveConfig & o,
-  MotionConfig & c, const int case_cells)
+  MotionConfig & c, const int case_cells,
+  const std::vector<tukamukai::TraySpot> & expected_sources)
 {
   RCLCPP_INFO(logger, "[fill] solution:\n%s",
     tukamukai::render(case_cells, case_cells, solution).c_str());
@@ -1705,11 +1740,13 @@ bool run_fill_4x4_observe(
           last_seen.back().second = detected;
           // 同じ種類が 2 個以上あるとき（L）、手首が届く向きのものを選ぶ。番号だけで選ぶと、
           // 置く向きと 180° 違う L を選んで、手首が回りきらずに止まることがある
-          const auto index = tukamukai::choose_piece(
+          auto index = tukamukai::choose_piece(
             detected, p.kind, frame, case_cells, case_cells, o.case_margin);
           if (index) {
-            chosen = detected[*index];
             const auto target = tukamukai::placement_in_robot(p, frame);
+            const auto & expected = i < expected_sources.size() ? expected_sources[i] :
+              tukamukai::TraySpot{p.kind, target.x, target.y, 0.0};
+            double nearest = std::numeric_limits<double>::infinity();
             for (const auto & d : detected) {
               if (d.kind != p.kind || tukamukai::in_case(d.x, d.y, frame, case_cells,
                 case_cells, o.case_margin))
@@ -1721,10 +1758,15 @@ bool run_fill_4x4_observe(
                 target.x, target.y, angles::to_degrees(target.yaw)};
               tukamukai::GraspYaw trial_yaw{};
               if (choose_yaw_for(robot, logger, trial, c, trial_yaw)) {
-                chosen = d;
-                break;
+                const double distance = std::hypot(d.x - expected.x, d.y - expected.y);
+                if (distance < nearest) {
+                  nearest = distance;
+                  chosen = d;
+                }
               }
             }
+            if (chosen && chosen->kind != p.kind) {chosen.reset();}
+            if (!chosen) {chosen = detected[*index];}
             break;
           }
         }
@@ -2008,6 +2050,8 @@ int main(int argc, char ** argv)
     static_cast<int>(node->get_parameter_or<int64_t>("refine_max_iter", 2)),
     node->get_parameter_or<double>("refine_max_shift", 0.03),
     node->get_parameter_or<double>("refine_done_mm", 2.0) / 1000.0,
+    node->get_parameter_or<std::string>("refine_hand_yaw", "grasp"),
+    node->get_parameter_or<double>("refine_z", 0.0),
     node->get_parameter_or<std::string>("case_source", "fixed") == "camera",
     // 撮影姿勢 A2：初期値は A を左右に反転した位置（手の向きは A と同じ -90°。Mock で届くことを確認）
     node->get_parameter_or<bool>("observe2", false),
@@ -2450,8 +2494,31 @@ int main(int argc, char ** argv)
         logger, "[fill] unknown piece_source: %s (tray / tf / camera)", piece_source.c_str());
     }
     if (use_camera) {
+      std::vector<tukamukai::TraySpot> expected_sources;
+      if (solution && solver_order && !tray_file.empty()) {
+        const auto layout = read_tray_file(tray_file);
+        std::vector<tukamukai::TraySpot> by_solver;
+        std::string assignment_error;
+        if (layout && tukamukai::assign_tray_spots(
+            *solver_order, *layout, by_solver, assignment_error))
+        {
+          for (const auto & p : *solution) {
+            for (size_t j = 0; j < solver_order->size(); ++j) {
+              if ((*solver_order)[j].cells == p.cells) {
+                expected_sources.push_back(by_solver[j]);
+                break;
+              }
+            }
+          }
+        } else {
+          RCLCPP_WARN(logger,
+            "[fill] tray_file could not be assigned for camera piece selection: %s",
+            layout ? assignment_error.c_str() : tray_file.c_str());
+        }
+      }
       ok = solution.has_value() && run_fill_4x4_observe(
-        controller, logger, node, *tf_buffer, frame, *solution, observe_cfg, motion, case_cells);
+        controller, logger, node, *tf_buffer, frame, *solution, observe_cfg, motion, case_cells,
+        expected_sources);
     } else {
       ok = spots.has_value() &&
         run_fill_4x4(controller, logger, frame, *solution, *spots, piece_source == "tray", motion,
