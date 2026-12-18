@@ -1726,6 +1726,93 @@ std::vector<tukamukai::DetectedPiece> wait_fresh_pieces(
   }
 }
 
+// 撮影姿勢ごとに認識位置と真上からの位置を比べ、取っ手の上へ手を下ろす
+bool run_mount_check(
+  PickAndPlace & robot, const rclcpp::Logger & logger, const rclcpp::Node::SharedPtr & node,
+  const tf2_ros::Buffer & buffer, const ObserveConfig & source, const tukamukai::CaseFrame & frame,
+  const int case_cells, const std::string & pose_list, const std::string & check_kind,
+  const double down_z, const bool check_refine)
+{
+  std::stringstream names_stream(pose_list);
+  std::string name;
+  bool all_ok = true;
+  while (std::getline(names_stream, name, ';')) {
+    const auto it = std::find(source.survey_names.begin(), source.survey_names.end(), name);
+    if (it == source.survey_names.end()) {
+      RCLCPP_ERROR(logger, "[mount_check] unknown check pose: %s", name.c_str());
+      return false;
+    }
+    const size_t index = static_cast<size_t>(it - source.survey_names.begin());
+    const auto & pose = source.survey_poses[index];
+    if (!robot.control_arm(pose.x, pose.y, pose.z, pose.roll, pose.pitch, pose.yaw)) {
+      all_ok = false;
+      break;
+    }
+    ObserveConfig observe = source;
+    observe.settle_sec = 0.5;
+    observe.wait_sec = 3.0;
+    const auto detected = wait_fresh_pieces(node, buffer, observe);
+    const tukamukai::DetectedPiece * nearest = nullptr;
+    double nearest_dist = std::numeric_limits<double>::infinity();
+    for (const auto & piece : detected) {
+      const bool inside = tukamukai::in_case(
+        piece.x, piece.y, frame, case_cells, case_cells, source.case_margin);
+      RCLCPP_INFO(logger, "[mount_check] %s kind=%c x=%.3f y=%.3f yaw=%.1f inside_case=%s",
+        name.c_str(), piece.kind, piece.x, piece.y, angles::to_degrees(piece.yaw),
+        inside ? "true" : "false");
+      if (inside || (!check_kind.empty() && check_kind[0] != piece.kind)) {continue;}
+      const double distance = std::hypot(piece.x, piece.y);
+      if (distance < nearest_dist) {
+        nearest = &piece;
+        nearest_dist = distance;
+      }
+    }
+    if (nearest == nullptr) {
+      RCLCPP_WARN(logger, "[mount_check] no eligible piece at %s", name.c_str());
+      all_ok = false;
+      continue;
+    }
+    const double survey_x = nearest->x;
+    const double survey_y = nearest->y;
+    const auto lower = [&](const double x, const double y) {
+        return robot.control_arm(x, y, down_z, -180.0, 0.0, -90.0);
+      };
+    if (!lower(survey_x, survey_y)) {all_ok = false; break;}
+    RCLCPP_INFO(logger, "[mount_check] survey (%.3f, %.3f), check offset between claw and handle, "
+      "press Enter", survey_x, survey_y);
+    std::string line;
+    std::getline(std::cin, line);
+    if (check_refine) {
+      const double observe_yaw = source.observe.yaw;
+      const double refine_z = source.refine_z > 0.0 ? source.refine_z : 0.246;
+      if (!robot.control_arm(survey_x, survey_y, refine_z, -180.0, 0.0, observe_yaw)) {
+        all_ok = false;
+        break;
+      }
+      const auto refined = wait_fresh_pieces(node, buffer, observe);
+      const tukamukai::DetectedPiece * best = nullptr;
+      double best_distance = std::numeric_limits<double>::infinity();
+      for (const auto & piece : refined) {
+        if (piece.kind != nearest->kind || tukamukai::in_case(
+            piece.x, piece.y, frame, case_cells, case_cells, source.case_margin)) {continue;}
+        const double distance = std::hypot(piece.x - survey_x, piece.y - survey_y);
+        if (distance < best_distance) {best = &piece; best_distance = distance;}
+      }
+      if (best == nullptr) {
+        RCLCPP_WARN(logger, "[mount_check] refine did not see kind %c", nearest->kind);
+      } else {
+        RCLCPP_INFO(logger, "[mount_check] survey (%.3f, %.3f) / refine (%.3f, %.3f) / "
+          "diff %.1f mm", survey_x, survey_y, best->x, best->y, best_distance * 1000.0);
+        if (!lower(best->x, best->y)) {all_ok = false; break;}
+        RCLCPP_INFO(logger, "[mount_check] refine (%.3f, %.3f), check offset between claw and "
+          "handle, press Enter", best->x, best->y);
+        std::getline(std::cin, line);
+      }
+    }
+  }
+  return all_ok;
+}
+
 // つかむ前に、ピースの真上へ動いて撮り直し、m の位置と向き（と yaw）を直す。
 // 真上で見つからない・届かないときは、もとの値のまま（撮影姿勢 A の結果でつかむ）
 bool refine_from_above(
@@ -1773,6 +1860,13 @@ bool refine_from_above(
       }
     }
     if (best == nullptr && missing != nullptr) {
+      for (const auto & d : detected) {
+        const bool inside = tukamukai::in_case(
+          d.x, d.y, frame, case_cells, case_cells, o.case_margin);
+        RCLCPP_WARN(logger, "[refine] visible kind=%c (%.3f, %.3f), %.1f mm from remembered "
+          "position, inside_case=%s", d.kind, d.x, d.y,
+          std::hypot(d.x - m.pick_x, d.y - m.pick_y) * 1000.0, inside ? "true" : "false");
+      }
       // 覚えていた位置で見つからない（動いた・取られた）：呼んだ側でその置き場を見直す
       RCLCPP_WARN(
         logger, "[refine] %c not seen within %.1f mm from above at the remembered position "
@@ -1782,6 +1876,13 @@ bool refine_from_above(
       return false;
     }
     if (best == nullptr) {
+      for (const auto & d : detected) {
+        const bool inside = tukamukai::in_case(
+          d.x, d.y, frame, case_cells, case_cells, o.case_margin);
+        RCLCPP_WARN(logger, "[refine] visible kind=%c (%.3f, %.3f), %.1f mm from remembered "
+          "position, inside_case=%s", d.kind, d.x, d.y,
+          std::hypot(d.x - m.pick_x, d.y - m.pick_y) * 1000.0, inside ? "true" : "false");
+      }
       char reason[160];
       std::snprintf(reason, sizeof(reason),
         "%c not seen within %.1f mm from above (%zu pieces seen)", m.kind,
@@ -2473,7 +2574,7 @@ int main(int argc, char ** argv)
       node->get_parameter_or<double>("observe2_z", 0.30), -180.0, 0.0,
       node->get_parameter_or<double>("observe2_yaw", -90.0)},
     node->get_parameter_or<bool>("remember_pieces", true), {}, {}, {}, {}};
-  if (node->get_parameter_or<bool>("survey", false)) {
+  if (node->get_parameter_or<bool>("survey", false) || mode == "mount_check") {
     // 最初に一巡する撮影姿勢（手の x, y [m], 手の向き [deg] を ; で区切る。高さは survey_z）。
     // 初期値は 12/14 に計算した 6 か所：カメラはハンドの中心から土台側へ約 45 mm（12/7 の取り付け）。
     // 画像の長い辺がドーナツ（つかめる範囲、土台から 130〜300 mm）の幅の向きに近くなる手の向きで、
@@ -2689,7 +2790,8 @@ int main(int argc, char ** argv)
     return 1;
   }
   // 手を真下に向けるモードでは、肘を折りたたみすぎて根本にぶつからないよう制限する
-  if (is_hand_down || mode == "lower" || keep_start || mode == "pick_move" ||
+  if (is_hand_down || mode == "mount_check" || mode == "lower" || keep_start ||
+    mode == "pick_move" ||
     mode == "fingertip_zero" || mode == "fill_4x4" || is_camera_calib)
   {
     controller.set_elbow_limit(down_elbow_min_deg, down_elbow_max_deg);
@@ -2729,6 +2831,20 @@ int main(int argc, char ** argv)
     }
     keep_gripper = true;
     keep_pose = true;
+  } else if (mode == "mount_check") {
+    const double check_down_z = node->get_parameter_or<double>("check_down_z", 0.15);
+    const bool check_refine = node->get_parameter_or<bool>("check_refine", true);
+    const std::string check_poses = node->get_parameter_or<std::string>("check_poses", "L40;R50");
+    const std::string check_kind = node->get_parameter_or<std::string>("check_kind", "");
+    const double case_yaw = angles::from_degrees(case_yaw_deg);
+    const tukamukai::CaseFrame frame{
+      case_x + case_wall * (std::cos(case_yaw) - std::sin(case_yaw)),
+      case_y + case_wall * (std::sin(case_yaw) + std::cos(case_yaw)), 0.0, case_yaw,
+      tukamukai::kDefaultCellSize};
+    observe_cfg.refine_hand_yaw = node->get_parameter_or<std::string>("refine_hand_yaw", "observe");
+    observe_cfg.refine_z = node->get_parameter_or<double>("refine_z", 0.0);
+    ok = run_mount_check(controller, logger, node, *tf_buffer, observe_cfg, frame,
+      case_cells, check_poses, check_kind, check_down_z, check_refine);
   } else if (is_camera_calib) {
     // ケースの真上（calib_x, calib_y、高さ calib_z）で、手の向きを calib_yaws_deg の順に変えて
     // calib_hold_sec ずつ止まる。届かない向きは飛ばす。2 つ以上の向きで止まれれば成功
@@ -3038,7 +3154,8 @@ int main(int argc, char ** argv)
   } else {
     RCLCPP_ERROR(
       logger, "Unknown mode: %s (home / single / corners / rotations / gripper / gripper_sweep / "
-      "gripper_cycle / hand_down / lower / lift_place / pick_move / fingertip_zero / fill_4x4)",
+      "gripper_cycle / hand_down / mount_check / lower / lift_place / pick_move / "
+      "fingertip_zero / fill_4x4)",
       mode.c_str());
     ok = false;
   }

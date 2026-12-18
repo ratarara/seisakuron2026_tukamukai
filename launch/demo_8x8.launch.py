@@ -54,6 +54,7 @@ DEFAULTS = {
     # ようにする（後ろは机がないので見ない）
     'survey': ('true', 'first look around (left side to right side) and remember every piece'),
     'refine_max_iter': ('1', 'look again from above the piece this many times'),
+    'refine_max_shift': ('0.03', 'maximum distance [m] to match a piece during refinement'),
     'refine_hand_yaw': ('observe', 'look again with the same hand yaw as pose A'),
     'refine_z': ('0.246', 'hand height [m] when looking again from above'),
     # 撮影姿勢 B：12/7 の取り付け位置で、カメラの真下が 8×8 のケースの中心 (0.22, 0.00) に来る位置
