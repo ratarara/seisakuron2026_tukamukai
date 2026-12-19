@@ -97,6 +97,9 @@ FILL_ARGS = {
         '0.0', 'straight-line speed away from the piece (lift, move sideways, move away) '
         '[m/s]. 0 = same as lift_speed',
     ),
+    'slow_dz': (
+        '0.0', 'going down: carry_speed until this high [m] above the target, then lift_speed',
+    ),
     'case_x': ('0.214', 'x [m] of the case corner (outside of cell 0,0)'),
     'case_y': ('-0.033', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),

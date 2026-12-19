@@ -61,6 +61,10 @@ NODE_ARGS = {
         '0.0', float, 'pick_move / fill_4x4: straight-line speed away from the piece (lift, '
         'move sideways, move away) [m/s]. 0 = same as lift_speed',
     ),
+    'slow_dz': (
+        '0.0', float, 'pick_move / fill_4x4: when going down, use carry_speed until this high [m] '
+        'above the target, then lift_speed (0 = lift_speed all the way)',
+    ),
     'place_dx': ('0.0', float, 'pick_move mode: move forward by [m] before placing'),
     'place_dy': ('0.15', float, 'pick_move mode: move left by [m] before placing'),
     'pick_grasp_deg': ('-2.0', float, 'pick_move mode: gripper angle [deg] to grasp'),

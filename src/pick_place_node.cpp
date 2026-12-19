@@ -1122,6 +1122,9 @@ struct MotionConfig
   double grasp_check_min_deg;
   bool comp_stop_on_fail;
   bool refine_stop_on_fail;
+  // 下ろすとき（つかむ・置く）、目標のこれだけ上までは carry_speed で速く下ろし、残りだけ
+  // near_speed でゆっくり下ろす [m]（2026-12-19、時間を縮めるため）。0 以下なら全部 near_speed
+  double slow_dz;
 };
 
 // 手の向きを選ぶ（腕は動かさない）。届く候補がなければ false
@@ -1173,6 +1176,27 @@ bool pick_and_place_piece(
       RCLCPP_INFO(logger, "[pick_move] %s : %s", what, ok ? "OK" : "FAILED");
       return ok;
     };
+  // 下ろす前半：目標（target、補正前）の slow_dz 上まで carry_speed でまっすぐ下ろす。
+  // 補正のずらし量（offset）は、真上で測った値をそのまま使い、ここでは測り直さない
+  // （最後の slow_dz をゆっくり下ろしたあとに、いつもどおり測って直す）
+  const auto fast_down = [&](
+    const geometry_msgs::msg::Pose & target, const double from_z, const Offset & offset,
+    const char * what) {
+      if (c.slow_dz <= 0.0 || from_z - target.position.z <= c.slow_dz + 0.005) {return true;}
+      geometry_msgs::msg::Pose command = target;
+      command.position.z += c.slow_dz;
+      if (c.comp.enabled) {
+        command.position.x += offset.x;
+        command.position.y += offset.y;
+        command.position.z += offset.z;
+        command.orientation = tilt_orientation(target.orientation, offset.rx, offset.ry);
+      }
+      const std::string name = std::string(what) + " (fast part)";
+      return step(
+        robot.move_hand_cartesian(
+          {command}, c.carry_speed, nullptr, logger, stopped, name, false, !c.comp.enabled),
+        name.c_str());
+    };
   const auto straight = [&](const HandPose & to, const char * what) {
       return step(
         robot.move_hand_cartesian({to_pose(to)}, c.carry_speed, nullptr, logger, stopped, what),
@@ -1203,6 +1227,7 @@ bool pick_and_place_piece(
       geometry_msgs::msg::Pose target = to_pose(to);
       target.orientation = tilt_orientation(
         target.orientation, 0.0, angles::from_degrees(-c.grasp_tilt_front_deg));
+      if (!fast_down(target, above.z, offset, what)) {return false;}
       return step(
         robot.move_hand_compensated(
           target, c.near_speed, c.comp, offset, logger, piece_context + ": " + what,
@@ -1235,7 +1260,11 @@ bool pick_and_place_piece(
   // 置く場所の真上で腕を平らな形（ねじりがほぼ 0）に組み直してから、もう一度まっすぐ下ろす。
   // 下ろす先は同じなので、置く位置は変わらない
   const auto put_down = [&]() {
-      if (compensated(place, c.near_speed, at_place, "put down")) {return true;}
+      if (fast_down(to_pose(place), place_above.z, at_place, "put down") &&
+        compensated(place, c.near_speed, at_place, "put down"))
+      {
+        return true;
+      }
       if (robot.aborted()) {return false;}
       RCLCPP_WARN(
         logger, "[pick_move] put down: the straight line is blocked; "
@@ -2595,7 +2624,8 @@ int main(int argc, char ** argv)
 
   RCLCPP_INFO(
     logger, "[speed] joint moves speed_scale=%.2f, straight lines near the piece %.3f m/s, "
-    "away from the piece %.3f m/s", speed_scale, lift_speed, carry_speed);
+    "away from the piece %.3f m/s (going down: fast until %.3f m above)", speed_scale, lift_speed,
+    carry_speed, node->get_parameter_or<double>("slow_dz", 0.0));
 
   // pick_move・fill_4x4 で共通の設定
   MotionConfig motion{
@@ -2605,7 +2635,8 @@ int main(int argc, char ** argv)
     node->get_parameter_or<double>("grasp_tilt_front_deg", -1.5),
     node->get_parameter_or<double>("grasp_check_min_deg", 0.0),
     comp_stop_on_fail,
-    node->get_parameter_or<bool>("refine_stop_on_fail", true)};
+    node->get_parameter_or<bool>("refine_stop_on_fail", true),
+    node->get_parameter_or<double>("slow_dz", 0.0)};
 
   // fill の個数・半径は home 動作より前に検査し、不正な配置では腕を動かさない。
   if (mode == "fill_4x4" && board_auto) {

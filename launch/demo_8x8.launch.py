@@ -64,6 +64,11 @@ DEFAULTS = {
     'down_elbow_min_deg': ('-150.0', 'elbow limit [deg] (reach the pieces near the base)'),
     'comp_max_iter': ('4', 'max number of correction moves'),
     'comp_stop_on_fail': ('false', 'keep going if the correction does not settle'),
+    # 時間を縮める（2026-12-19、ブランチ feature/faster-8x8 で実機で確かめる）：
+    # 持ち上げる・横に運ぶ・離れるを 0.02 → 0.05 m/s に。下ろすときも、目標の 2 cm 上までは
+    # この速さで、最後の 2 cm だけ lift_speed（0.02 m/s）でゆっくり下ろす
+    'carry_speed': ('0.05', 'straight-line speed away from the piece [m/s] (lift, carry, away)'),
+    'slow_dz': ('0.02', 'going down: fast until this high [m] above the target, then slow'),
 }
 
 
