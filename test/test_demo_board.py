@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
-from demo_board import load_font, parse_plan, render, status_text  # noqa: E402, I100
+from demo_board import (  # noqa: E402, I100
+    load_font, parse_plan, render, status_text, stop_reason)
 
 PLAN = {
     'rows': 4, 'cols': 4,
@@ -103,3 +104,52 @@ def test_parse_seen_and_map():
     assert image.shape == (880, 640 + 440, 3)
     # 地図が空のときも描ける
     assert render(plan, None, seen=None, map_height=400).shape[0] == 880
+
+
+# ---- 止まった理由（2026-12-19） ----
+
+def test_parse_plan_errors():
+    plan = parse_plan(json.dumps(dict(PLAN, phase='stopped', errors=['a', 'b'])))
+    assert plan['errors'] == ['a', 'b']
+    assert parse_plan(json.dumps(PLAN))['errors'] == []
+
+
+@pytest.mark.parametrize('errors, expected', [
+    (['[fill] the case was not found within 6.0 s. Is the whole case in view?'],
+     'ケースが見つからなかった'),
+    (['[fill] no Z piece found outside the case within 6.0 s at 6 observation poses.'],
+     'ピースが見つからなかった'),
+    (['[pick_move] stopped at piece L (0.1, 0.2): grasp check failed, finger angle 0 deg',
+      '[fill] stopped at piece 2 (L)'], '空振り'),
+    # どの動きで失敗したか ＋ 経路の探し直しの理由。前に別のやり方でやり直せた失敗があっても使わない
+    (['[pick_move] move sideways : FAILED', '[move] attempt 3/3 failed: PLANNING_FAILED',
+      '[pick_move] move above the piece : FAILED', '[fill] stopped at piece 5 (T)'],
+     'ピースの真上へ動けなかった：腕の動き方（経路）が見つからなかった'),
+    (['[move] attempt 3/3 failed: GOAL_STATE_INVALID',
+      '[fill] could not move to the observation pose A'], '撮影姿勢に動けなかった：目標の姿勢に腕が届かない'),
+    (['something unexpected happened'], 'エラーで止まった'),
+])
+def test_stop_reason(errors, expected):
+    reason, hint, raw = stop_reason(errors)
+    assert expected in reason
+    assert raw in errors
+
+
+def test_stop_reason_none():
+    assert stop_reason([]) is None
+    assert stop_reason(None) is None
+
+
+@pytest.mark.parametrize('map_height', [0, 260])
+def test_render_stopped_with_reason(map_height):
+    """止まった理由を描いても、画面の大きさは変わらず、理由の文字（赤）が描かれる."""
+    plan = parse_plan(json.dumps(dict(
+        PLAN, phase='stopped',
+        errors=['[move] attempt 3/3 failed: PLANNING_FAILED',
+                '[pick_move] move above the piece : FAILED', '[fill] stopped at piece 2 (S)'])))
+    camera = np.zeros((480, 640, 3), np.uint8)
+    image = render(plan, camera, height=480, panel_width=440, map_height=map_height)
+    assert image.shape == (480 + map_height, 640 + 440, 3)
+    panel = image[:, 640:]
+    red_text = (panel[:, :, 2] > 230) & (panel[:, :, 1] > 130) & (panel[:, :, 1] < 170)
+    assert red_text[-200:].sum() > 50

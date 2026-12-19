@@ -64,6 +64,17 @@ DEFAULTS = {
     'down_elbow_min_deg': ('-150.0', 'elbow limit [deg] (reach the pieces near the base)'),
     'comp_max_iter': ('4', 'max number of correction moves'),
     'comp_stop_on_fail': ('false', 'keep going if the correction does not settle'),
+    # 時間を縮める（2026-12-19、ブランチ feature/faster-8x8 で実機で確かめる）：
+    # 持ち上げる・横に運ぶ・離れるを 0.02 → 0.05 m/s に。下ろすときも、目標の 2 cm 上までは
+    # この速さで、最後の 2 cm だけ lift_speed（0.02 m/s）でゆっくり下ろす
+    'carry_speed': ('0.05', 'straight-line speed away from the piece [m/s] (lift, carry, away)'),
+    'slow_dz': ('0.02', 'going down: fast until this high [m] above the target, then slow'),
+    # ピースを持っていないとき（撮影姿勢・撮り直し・つかむ場所の真上へ、つかむ前に下ろす前半、
+    # 離したあと）はもっと速く。持っているときは speed_scale 0.3・carry_speed 0.05 のまま
+    'empty_speed': ('0.08', 'straight-line speed [m/s] without a piece'),
+    # 置く向きへの手首の回転を、横に運びながら行う（運んでから回すのより約 2 秒速い）
+    'carry_turn_speed_deg': ('45.0', 'turn the wrist while carrying at this speed [deg/s]'),
+    'empty_speed_scale': ('0.5', 'joint speed scale without a piece (holding: speed_scale)'),
 }
 
 

@@ -61,6 +61,24 @@ NODE_ARGS = {
         '0.0', float, 'pick_move / fill_4x4: straight-line speed away from the piece (lift, '
         'move sideways, move away) [m/s]. 0 = same as lift_speed',
     ),
+    'empty_speed': (
+        '0.0', float, 'straight-line speed [m/s] without a piece (go down before grasping, move '
+        'away after releasing). 0 = same as carry_speed',
+    ),
+    'empty_speed_scale': (
+        '0.0', float, 'speed scale of joint moves without a piece (0 = same as speed_scale)',
+    ),
+    'move_attempts': (
+        '1', int, 'joint moves: plan again (longer) up to this many times if no path is found',
+    ),
+    'carry_turn_speed_deg': (
+        '0.0', float, 'turn the wrist while moving sideways at this speed [deg/s] '
+        '(0 = turn after moving)',
+    ),
+    'slow_dz': (
+        '0.0', float, 'pick_move / fill_4x4: when going down, use carry_speed until this high [m] '
+        'above the target, then lift_speed (0 = lift_speed all the way)',
+    ),
     'place_dx': ('0.0', float, 'pick_move mode: move forward by [m] before placing'),
     'place_dy': ('0.15', float, 'pick_move mode: move left by [m] before placing'),
     'pick_grasp_deg': ('-2.0', float, 'pick_move mode: gripper angle [deg] to grasp'),
