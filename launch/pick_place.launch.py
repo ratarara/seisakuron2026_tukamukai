@@ -68,6 +68,9 @@ NODE_ARGS = {
     'empty_speed_scale': (
         '0.0', float, 'speed scale of joint moves without a piece (0 = same as speed_scale)',
     ),
+    'move_attempts': (
+        '1', int, 'joint moves: plan again (longer) up to this many times if no path is found',
+    ),
     'carry_turn_speed_deg': (
         '0.0', float, 'turn the wrist while moving sideways at this speed [deg/s] '
         '(0 = turn after moving)',

@@ -43,6 +43,7 @@
 #include "geometry_msgs/msg/pose.hpp"
 #include "moveit/move_group_interface/move_group_interface.hpp"
 #include "moveit/robot_state/robot_state.hpp"
+#include "moveit/utils/moveit_error_code.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "tf2/utils.hpp"
@@ -243,12 +244,45 @@ public:
     set_speed_scale(holding ? held_scale_ : empty_scale_);
   }
 
+  // 設定した目標へ関節で動く（MoveIt の move）。経路の探し方がランダムなので、たまに見つからない
+  // ことがある。失敗したら、探す時間を延ばして最大 move_attempts 回まで探し直す（2026-12-19）。
+  // 動き始めの腕の形が制約（ねじり・肘）の外なら、その 1 回だけ制約を外して探す
+  bool move_arm_with_retry()
+  {
+    const auto logger = rclcpp::get_logger("tukamukai_pick_place");
+    bool constraints_off = false;
+    bool ok = false;
+    for (int attempt = 1; attempt <= move_attempts_ && !ok && !aborted_; ++attempt) {
+      move_group_arm_->setPlanningTime(attempt == 1 ? 5.0 : 10.0);
+      const auto code = move_group_arm_->move();
+      ok = static_cast<bool>(code);
+      if (ok) {break;}
+      RCLCPP_WARN(
+        logger, "[move] attempt %d/%d failed: %s", attempt, move_attempts_,
+        moveit::core::errorCodeToString(code).c_str());
+      if (code.val == moveit_msgs::msg::MoveItErrorCodes::START_STATE_VIOLATES_PATH_CONSTRAINTS &&
+        !constraints_off)
+      {
+        RCLCPP_WARN(
+          logger, "[move] the arm is outside the joint constraints now; "
+          "planning this move without them");
+        move_group_arm_->clearPathConstraints();
+        constraints_off = true;
+      }
+    }
+    if (constraints_off) {move_group_arm_->setPathConstraints(path_constraints_);}
+    move_group_arm_->setPlanningTime(5.0);
+    return ok;
+  }
+
+  void set_move_attempts(const int n) {move_attempts_ = std::max(1, n);}
+
   // アームを目標位置・姿勢（Pose）に動かす。成功したら true
   // （ステップ実行の確認は、これを呼ぶ control_arm 側で行う）
   bool move_arm_to_pose(const geometry_msgs::msg::Pose & pose)
   {
     move_group_arm_->setPoseTarget(pose);
-    return static_cast<bool>(move_group_arm_->move());
+    return move_arm_with_retry();
   }
 
   // アームを目標位置（x, y, z [m]）・姿勢（roll, pitch, yaw [deg]）に動かす。成功したら true
@@ -278,7 +312,7 @@ public:
   {
     if (!confirm_step("Move arm to named pose '" + name + "'")) {return false;}
     move_group_arm_->setNamedTarget(name);
-    return static_cast<bool>(move_group_arm_->move());
+    return move_arm_with_retry();
   }
 
   // グリッパを角度[rad]を指定して開閉する。成功したら true
@@ -671,7 +705,7 @@ public:
       angles::to_degrees(state->getVariablePosition(kForearmTwistJoint)),
       angles::to_degrees(state->getVariablePosition(kWristJoint)));
     move_group_arm_->setJointValueTarget(joints);
-    return static_cast<bool>(move_group_arm_->move());
+    return move_arm_with_retry();
   }
 
   // pose の位置に、手の向きを届くことが分かっている -90° にした、平らな形の腕の状態を IK で
@@ -850,7 +884,7 @@ public:
     std::vector<double> joints;
     state->copyJointGroupPositions("arm", joints);
     move_group_arm_->setJointValueTarget(joints);
-    if (!static_cast<bool>(move_group_arm_->move())) {return false;}
+    if (!move_arm_with_retry()) {return false;}
     RCLCPP_INFO(
       logger, "[wrist] wrist joint turned %.1f: hand yaw %.1f -> %.1f (target %.1f) [deg]", turn,
       yaw0,
@@ -901,6 +935,7 @@ private:
   }
 
   std::shared_ptr<MoveGroupInterface> move_group_arm_;
+  int move_attempts_ = 1;
   double held_scale_ = 1.0;
   double empty_scale_ = 1.0;
   bool holding_ = false;
@@ -2676,6 +2711,9 @@ int main(int argc, char ** argv)
   const double empty_speed_scale = empty_scale_param > 0.0 ? empty_scale_param : speed_scale;
   controller.set_speed_scales(speed_scale, empty_speed_scale);
   controller.set_step_by_step(step_by_step);
+  // 関節で動く経路が見つからなかったときに探し直す回数（1 なら探し直さない）
+  controller.set_move_attempts(
+    static_cast<int>(node->get_parameter_or<int64_t>("move_attempts", 1)));
   controller.set_gripper_angles(gripper_open_deg, gripper_grasp_deg);
 
   RCLCPP_INFO(
