@@ -3306,10 +3306,9 @@ int main(int argc, char ** argv)
     const bool player_prefill = node->get_parameter_or<bool>("player_prefill", false);
     std::optional<PlayerPrefill> player;
     if (player_prefill) {
-      if (case_cells != 8 || piece_source != "camera" || !observe_cfg.case_from_camera) {
+      if (case_cells != 8 || piece_source != "camera") {
         RCLCPP_ERROR(
-          logger, "[fill] player_prefill needs an 8x8 case, piece_source:=camera and "
-          "case_source:=camera");
+          logger, "[fill] player_prefill needs an 8x8 case and piece_source:=camera");
         rclcpp::shutdown(); spin_thread.join(); return 1;
       }
       player = wait_player_prefill(
@@ -3323,7 +3322,16 @@ int main(int argc, char ** argv)
         rclcpp::shutdown(); spin_thread.join(); return 1;
       }
       // ケースはもう見つけた（人が置いたピースで黒い円が隠れるので、あとで撮り直さない）
-      frame = player->frame;
+      if (observe_cfg.case_from_camera) {
+        frame = player->frame;
+      } else {
+        RCLCPP_INFO(
+          logger,
+          "[fill] player_prefill: read the pieces with the case seen at (%.3f, %.3f) %.1f deg; "
+          "placing with the fixed case (%.3f, %.3f) %.1f deg",
+          player->frame.x, player->frame.y, angles::to_degrees(player->frame.yaw),
+          case_x, case_y, case_yaw_deg);
+      }
       observe_cfg.case_from_camera = false;
     }
     auto solution = player ? std::optional<std::vector<tukamukai::Placement>>(player->solution) :

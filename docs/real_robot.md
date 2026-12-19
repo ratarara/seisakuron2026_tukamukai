@@ -477,6 +477,8 @@ ros2 launch tukamukai pick_place.launch.py mode:=fill_4x4 case_cells:=8 prefill_
 
 2026-12-19 に追加。**人（お客さん）が好きなピースを 3 個選んで、ケースの好きなマスに置く**。ロボットは撮影姿勢 B でケースを見て、置かれたピースを読み、そのマスを埋まったものとして残りの 13 個で解いてから置く。上の `prefill_count`（ロボットが置く場所を指示する）とは別のやり方。
 
+`case_source:=fixed` でも使用できる（読み取りはカメラで見たケース、配置は固定のケース位置）。
+
 ```bash
 ros2 launch tukamukai main.launch.py board:=8x8 player_prefill:=true
 ```

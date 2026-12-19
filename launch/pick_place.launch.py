@@ -162,7 +162,8 @@ NODE_ARGS = {
     ),
     'player_prefill': (
         'false', bool, 'fill_4x4 (8x8, camera): first read the pieces a player put in the case '
-        'by hand (at the show pose), then solve and place the rest',
+        'by hand (at the show pose), then solve and place the rest. case_source:=fixed でも使用可能：'
+        '読み取りはカメラで見たケース、配置は固定のケース位置',
     ),
     'player_prefill_count': (
         '3', int, 'player_prefill: start when this many pieces are in the case (0 = any)',
