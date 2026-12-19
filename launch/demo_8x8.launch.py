@@ -69,6 +69,10 @@ DEFAULTS = {
     # この速さで、最後の 2 cm だけ lift_speed（0.02 m/s）でゆっくり下ろす
     'carry_speed': ('0.05', 'straight-line speed away from the piece [m/s] (lift, carry, away)'),
     'slow_dz': ('0.02', 'going down: fast until this high [m] above the target, then slow'),
+    # ピースを持っていないとき（撮影姿勢・撮り直し・つかむ場所の真上へ、つかむ前に下ろす前半、
+    # 離したあと）はもっと速く。持っているときは speed_scale 0.3・carry_speed 0.05 のまま
+    'empty_speed': ('0.08', 'straight-line speed [m/s] without a piece'),
+    'empty_speed_scale': ('0.5', 'joint speed scale without a piece (holding: speed_scale)'),
 }
 
 

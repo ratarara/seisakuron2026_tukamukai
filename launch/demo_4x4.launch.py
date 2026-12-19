@@ -97,6 +97,8 @@ FILL_ARGS = {
         '0.0', 'straight-line speed away from the piece (lift, move sideways, move away) '
         '[m/s]. 0 = same as lift_speed',
     ),
+    'empty_speed': ('0.0', 'straight-line speed [m/s] without a piece (0 = carry_speed)'),
+    'empty_speed_scale': ('0.0', 'joint speed scale without a piece (0 = speed_scale)'),
     'slow_dz': (
         '0.0', 'going down: carry_speed until this high [m] above the target, then lift_speed',
     ),

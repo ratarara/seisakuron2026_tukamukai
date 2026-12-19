@@ -61,6 +61,13 @@ NODE_ARGS = {
         '0.0', float, 'pick_move / fill_4x4: straight-line speed away from the piece (lift, '
         'move sideways, move away) [m/s]. 0 = same as lift_speed',
     ),
+    'empty_speed': (
+        '0.0', float, 'straight-line speed [m/s] without a piece (go down before grasping, move '
+        'away after releasing). 0 = same as carry_speed',
+    ),
+    'empty_speed_scale': (
+        '0.0', float, 'speed scale of joint moves without a piece (0 = same as speed_scale)',
+    ),
     'slow_dz': (
         '0.0', float, 'pick_move / fill_4x4: when going down, use carry_speed until this high [m] '
         'above the target, then lift_speed (0 = lift_speed all the way)',
