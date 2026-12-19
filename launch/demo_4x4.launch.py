@@ -61,7 +61,9 @@ FILL_ARGS = {
     'observe2_z': ('0.30', 'hand height [m] to look at the pieces on the right (pose A2)'),
     'observe2_yaw': ('-90.0', 'hand yaw [deg] at pose A2'),
     'prefill_count': ('0', 'put this many pieces (nearest to the base) in the case by hand first'),
-    'show_x': ('0.31', 'hand x [m] to show the case at the end (pose B)'),
+    # 撮影姿勢 B：始めにカメラでケースを見つける姿勢でもある。0.31 だと D435 で 4×4 のケースの手前の辺が
+    # 画像の端から 1.3 cm しかなかったので、手前に寄せた（2026-12-19、Mock の tf で写る範囲を計算）
+    'show_x': ('0.285', 'hand x [m] at pose B (find the case first, show it at the end)'),
     'show_y': ('0.02', 'hand y [m] to show the case at the end (pose B)'),
     'show_z': ('0.30', 'hand height [m] to show the case at the end (pose B)'),
     'show_yaw': ('-90.0', 'hand yaw [deg] at pose B'),
@@ -105,8 +107,10 @@ FILL_ARGS = {
         '', 'YAML of the waiting spots (camera: pick the piece near its assigned spot)',
     ),
     'down_elbow_min_deg': ('-135.0', 'elbow limit [deg] when the hand looks down'),
+    # 4×4 も始めにカメラでケースを見つける（2026-12-19。撮影姿勢 B に 4×4 のケース全体が 5 cm 以上の
+    # 余裕で写る）。決め打ちの位置に置くときは case_source:=fixed（case_x・case_y を使う）
     'case_source': (
-        'fixed', 'fixed = case_x / case_y, camera = find the black dots of the case first',
+        'camera', 'camera = find the black dots of the case first, fixed = case_x / case_y',
     ),
     'place_order': ('walls_first', 'walls_first = from a corner, solver = solver order'),
 }
