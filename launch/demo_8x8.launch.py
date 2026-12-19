@@ -56,6 +56,7 @@ DEFAULTS = {
     'refine_max_iter': ('1', 'look again from above the piece this many times'),
     'refine_max_shift': ('0.03', 'maximum distance [m] to match a piece during refinement'),
     'refine_hand_yaw': ('observe', 'look again with the same hand yaw as pose A'),
+    'refine_stop_on_fail': ('false', 'if not seen from above, grasp at the observed position'),
     'refine_z': ('0.246', 'hand height [m] when looking again from above'),
     # 撮影姿勢 B：12/7 の取り付け位置で、カメラの真下が 8×8 のケースの中心 (0.22, 0.00) に来る位置
     'show_x': ('0.244', 'hand x [m] at pose B (the whole 8x8 case in view)'),
@@ -64,6 +65,15 @@ DEFAULTS = {
     'down_elbow_min_deg': ('-150.0', 'elbow limit [deg] (reach the pieces near the base)'),
     'comp_max_iter': ('4', 'max number of correction moves'),
     'comp_stop_on_fail': ('false', 'keep going if the correction does not settle'),
+    # 時間を縮める（2026-12-19、ブランチ feature/faster-8x8 で実機で確かめる）：
+    # 持ち上げる・横に運ぶ・離れるを 0.02 → 0.05 m/s に。下ろすときも、目標の 2 cm 上までは
+    # この速さで、最後の 2 cm だけ lift_speed（0.02 m/s）でゆっくり下ろす
+    'carry_speed': ('0.05', 'straight-line speed away from the piece [m/s] (lift, carry, away)'),
+    'slow_dz': ('0.02', 'going down: fast until this high [m] above the target, then slow'),
+    # ピースを持っていないとき（撮影姿勢・撮り直し・つかむ場所の真上へ、つかむ前に下ろす前半、
+    # 離したあと）はもっと速く。持っているときは speed_scale 0.3・carry_speed 0.05 のまま
+    'empty_speed': ('0.08', 'straight-line speed [m/s] without a piece'),
+    'empty_speed_scale': ('0.5', 'joint speed scale without a piece (holding: speed_scale)'),
 }
 
 

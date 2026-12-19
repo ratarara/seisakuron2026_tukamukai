@@ -39,8 +39,10 @@ RECOGNIZER_ARGS = {
 FILL_ARGS = {
     'step_by_step': ('false', 'true: confirm each motion with Enter (opens xterm)'),
     'speed_scale': ('0.3', 'speed scale 0.0-1.0'),
-    'observe_x': ('0.30', 'hand x [m] to look at the pieces (pose A)'),
-    'observe_y': ('0.17', 'hand y [m] to look at the pieces (pose A)'),
+    # 撮影姿勢 A・ケースの位置・撮り直し・補正は、12/7 に実機の 4×4 カメラありで 4 個とも入った値
+    # （docs/tests/2026-12-07_camera_4x4.md）
+    'observe_x': ('0.27', 'hand x [m] to look at the pieces (pose A)'),
+    'observe_y': ('0.19', 'hand y [m] to look at the pieces (pose A)'),
     'observe_z': ('0.30', 'hand height [m] to look at the pieces (pose A)'),
     'observe_yaw': ('-90.0', 'hand yaw [deg] at pose A'),
     'remember_pieces': ('true', 'remember the pieces seen and go straight to the next one'),
@@ -65,18 +67,18 @@ FILL_ARGS = {
     'show_yaw': ('-90.0', 'hand yaw [deg] at pose B'),
     'show_at_end': ('true', 'move to pose B at the end'),
     'observe_wait_sec': ('5.0', 'wait this long [s] for the next piece at pose A'),
-    'refine_max_iter': ('2', 'look again from above the piece this many times (0 = off)'),
+    'refine_max_iter': ('1', 'look again from above the piece this many times (0 = off)'),
     'refine_max_shift': ('0.03', 'maximum distance [m] to match a piece during refinement'),
-    'refine_hand_yaw': ('grasp', 'grasp = current grasp yaw, observe = observation yaw'),
+    'refine_hand_yaw': ('observe', 'grasp = current grasp yaw, observe = observation yaw'),
     'refine_z': ('0.0', 'refinement hand height [m] (0 = pick_z + fill_lift_dz)'),
     'fill_lift_dz': ('0.08', 'height to lift above pick_z [m]'),
     'planar_tol_deg': ('5.0', 'maximum arm twist above a piece [deg]'),
     'refine_stop_on_fail': (
-        'true', 'fill_4x4 (camera): stop at the piece if refinement fails',
+        'false', 'fill_4x4 (camera): stop at the piece if refinement fails',
     ),
     'grasp_check_min_deg': ('0.0', 'stop if the finger angle after grasping is below this'),
     'comp_stop_on_fail': (
-        'true', 'pick_move / fill_4x4: stop if compensation fails or exceeds a limit',
+        'false', 'pick_move / fill_4x4: stop if compensation fails or exceeds a limit',
     ),
     'pick_z': ('0.106', 'hand height [m] when grasping'),
     'fill_release_dz': ('0.007', 'fill_4x4 mode: release this much [m] above pick_z'),
@@ -96,8 +98,13 @@ FILL_ARGS = {
         '0.0', 'straight-line speed away from the piece (lift, move sideways, move away) '
         '[m/s]. 0 = same as lift_speed',
     ),
-    'case_x': ('0.22', 'x [m] of the case corner (outside of cell 0,0)'),
-    'case_y': ('-0.04', 'y [m] of the case corner'),
+    'empty_speed': ('0.0', 'straight-line speed [m/s] without a piece (0 = carry_speed)'),
+    'empty_speed_scale': ('0.0', 'joint speed scale without a piece (0 = speed_scale)'),
+    'slow_dz': (
+        '0.0', 'going down: carry_speed until this high [m] above the target, then lift_speed',
+    ),
+    'case_x': ('0.214', 'x [m] of the case corner (outside of cell 0,0)'),
+    'case_y': ('-0.033', 'y [m] of the case corner'),
     'case_yaw_deg': ('0.0', 'case yaw [deg]'),
     'case_wall': ('0.0', 'inset [m] from the outside corner of the case to cell (0, 0)'),
     'tray_file': (
