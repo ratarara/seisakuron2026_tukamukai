@@ -14,6 +14,7 @@
 #define TUKAMUKAI__PIECE_ASSIGNMENT_HPP_
 
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,19 @@ bool in_case(
 std::optional<size_t> choose_piece(
   const std::vector<DetectedPiece> & detected, char kind, const CaseFrame & frame, int rows,
   int cols, double margin);
+
+// ケースの中に人が置いたピース（2026-12-19、player_prefill）を、いちばん近いマスの置き方に直す。
+// 取っ手の位置のずれが max_shift_cells マス以内、向きのずれ（形が同じに戻る角度で割った余り）が
+// max_turn_deg 以内の置き方のうち、ずれが最も小さいもの。はみ出す・合わないなら std::nullopt
+std::optional<Placement> snap_to_case(
+  const DetectedPiece & piece, const CaseFrame & frame, int rows, int cols,
+  double max_shift_cells = 0.45, double max_turn_deg = 25.0);
+
+// 見つけたピースのうち、ケースの中（周り margin [m] まで）にあるものをすべてマスの置き方に直す。
+// マスに合わないもの・ほかのピースと重なるものがあれば std::nullopt を返し、error に理由を書く
+std::optional<std::vector<Placement>> placed_in_case(
+  const std::vector<DetectedPiece> & detected, const CaseFrame & frame, int rows, int cols,
+  double margin, std::string & error);
 
 }  // namespace tukamukai
 

@@ -1562,16 +1562,19 @@ public:
     const rclcpp::Node::SharedPtr & node, int rows, int cols,
     const std::vector<tukamukai::Placement> & solution, int offset = 0)
   {
-    offset_ = offset;
-    rows_ = rows;
-    cols_ = cols;
-    prefix_.assign(solution.begin(), solution.begin() + std::min<size_t>(offset, solution.size()));
-    pub_ = node->create_publisher<std_msgs::msg::String>(
-      "/tukamukai/plan", rclcpp::QoS(1).transient_local());
-    seen_pub_ = node->create_publisher<std_msgs::msg::String>(
-      "/tukamukai/seen", rclcpp::QoS(1).transient_local());
-    set_pieces(solution);
+    init(node, rows, cols, solution, offset);
     update(-1, 0, "ready");
+  }
+
+  // 人がケースに置いたピースを読んでいるあいだ（player_prefill、2026-12-19）。placed は読めた
+  // ピース。wait は待っている理由の符号（demo_board.py が日本語にする）、extra は足す JSON
+  void waiting(
+    const rclcpp::Node::SharedPtr & node, int rows, int cols,
+    const std::vector<tukamukai::Placement> & placed, const std::string & wait,
+    const std::string & extra = "")
+  {
+    init(node, rows, cols, placed, static_cast<int>(placed.size()));
+    update(-1, 0, "waiting", ", \"wait\": \"" + wait + "\"" + extra);
   }
 
   // ロボットが置く順番を入れ替えたとき（同じ種類の置き先の入れ替え）に、出し直す
@@ -1594,6 +1597,23 @@ public:
   }
 
 private:
+  void init(
+    const rclcpp::Node::SharedPtr & node, int rows, int cols,
+    const std::vector<tukamukai::Placement> & solution, int offset)
+  {
+    offset_ = offset;
+    rows_ = rows;
+    cols_ = cols;
+    prefix_.assign(solution.begin(), solution.begin() + std::min<size_t>(offset, solution.size()));
+    if (!pub_) {
+      pub_ = node->create_publisher<std_msgs::msg::String>(
+        "/tukamukai/plan", rclcpp::QoS(1).transient_local());
+      seen_pub_ = node->create_publisher<std_msgs::msg::String>(
+        "/tukamukai/seen", rclcpp::QoS(1).transient_local());
+    }
+    set_pieces(solution);
+  }
+
   void set_pieces(const std::vector<tukamukai::Placement> & solution)
   {
     char buf[64];
@@ -1955,6 +1975,129 @@ std::vector<tukamukai::DetectedPiece> wait_fresh_pieces(
     if (node->now() > deadline) {return {};}
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
+}
+
+// 人がケースに置いたピース（player_prefill、2026-12-19）を読んだ結果
+struct PlayerPrefill
+{
+  tukamukai::CaseFrame frame;                  // 見つけたケース
+  std::vector<tukamukai::Placement> placed;    // 人が置いたピース（マスに直したもの）
+  std::vector<tukamukai::Placement> solution;  // 残りを埋める解
+};
+
+// 撮影姿勢 B でケースを撮り続け、人が置いたピースを読む。expected 個（0 なら何個でも）がマスに
+// 合っていて、残りのピースで解けて、同じ置き方が stable 枚続いて見えたら返す。それまではデモの画面に
+// 待っている理由（マスに合わない・数が違う・解けない）を出す。wait_sec 秒で決まらなければ空
+std::optional<PlayerPrefill> wait_player_prefill(
+  PickAndPlace & robot, const rclcpp::Logger & logger, const rclcpp::Node::SharedPtr & node,
+  const tf2_ros::Buffer & buffer, const ObserveConfig & o, const int case_cells,
+  const double cell_size, const tukamukai::PieceCounts & pieces, const int expected,
+  const int stable, const double wait_sec)
+{
+  const auto & s = o.show;
+  if (!robot.control_arm(s.x, s.y, s.z, s.roll, s.pitch, s.yaw)) {
+    RCLCPP_ERROR(logger, "[fill] could not move to the pose to look at the case");
+    return std::nullopt;
+  }
+  RCLCPP_INFO(
+    logger, "[fill] player_prefill: waiting for %d pieces put in the case by hand (up to %.0f s)",
+    expected, wait_sec);
+  const auto arrived = node->now();
+  int64_t last_stamp = (arrived + rclcpp::Duration::from_seconds(o.settle_sec)).nanoseconds() - 1;
+  const auto deadline = arrived + rclcpp::Duration::from_seconds(o.settle_sec + wait_sec);
+  std::string last_wait;
+  std::string last_message = "the case was not found";
+  std::string prev_key;
+  int same = 0;
+  plan_reporter().waiting(node, case_cells, case_cells, {}, "no_case");
+  while (rclcpp::ok() && node->now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // 新しく撮った画像のケース（ピースの tf も同じ時刻で出る）
+    geometry_msgs::msg::TransformStamped t;
+    try {
+      t = buffer.lookupTransform("base_link", "tukamukai_case", tf2::TimePointZero);
+    } catch (const tf2::TransformException &) {
+      continue;
+    }
+    const int64_t stamp = rclcpp::Time(t.header.stamp, RCL_ROS_TIME).nanoseconds();
+    if (stamp <= last_stamp) {continue;}
+    last_stamp = stamp;
+    const tukamukai::CaseFrame frame{
+      t.transform.translation.x, t.transform.translation.y, 0.0,
+      tf2::getYaw(t.transform.rotation), cell_size};
+    const auto by_stamp = read_piece_tf(node, buffer, "base_link", 1e9);
+    const auto it = by_stamp.find(stamp);
+    const std::vector<tukamukai::DetectedPiece> detected =
+      it == by_stamp.end() ? std::vector<tukamukai::DetectedPiece>{} : it->second;
+    std::string error;
+    const auto placed = tukamukai::placed_in_case(
+      detected, frame, case_cells, case_cells, o.case_margin, error);
+    std::string wait;
+    std::string extra;
+    std::string key = error;
+    std::optional<std::vector<tukamukai::Placement>> solution;
+    std::vector<tukamukai::Placement> shown;
+    std::set<tukamukai::Cell> filled;
+    if (!placed) {
+      // マスに合わないピースがあれば not_on_grid、なければ（重なっているだけなら）overlap
+      wait = error.find("not on the grid") != std::string::npos ? "not_on_grid" : "overlap";
+      last_message = "pieces in the case could not be read:" + error;
+    } else {
+      shown = *placed;
+      tukamukai::PieceCounts rest = pieces;
+      std::string over;
+      for (const auto & p : *placed) {
+        filled.insert(p.cells.begin(), p.cells.end());
+        key += std::string(1, p.kind);
+        for (const auto & cell : p.cells) {
+          key += "," + std::to_string(cell.row) + "," + std::to_string(cell.col);
+        }
+        key += ";";
+        if (--rest[p.kind] < 0) {over += p.kind;}
+      }
+      extra = ", \"seen_count\": " + std::to_string(placed->size()) +
+        ", \"expected\": " + std::to_string(expected);
+      if (expected > 0 && static_cast<int>(placed->size()) != expected) {
+        wait = "count";
+        last_message = std::to_string(placed->size()) +
+          " pieces in the case (player_prefill_count " +
+          std::to_string(expected) + ")";
+      } else if (!over.empty()) {
+        wait = "too_many";
+        extra += ", \"kinds\": \"" + over + "\"";
+        last_message = "more pieces of " + over + " in the case than we have";
+      } else {
+        solution = tukamukai::solve(case_cells, case_cells, rest, filled);
+        if (!solution) {
+          wait = "unsolvable";
+          last_message = "the pieces put by hand leave no solution";
+        }
+      }
+    }
+    same = key == prev_key ? same + 1 : 1;
+    prev_key = key;
+    if (solution && same < stable) {wait = "checking";}
+    const std::string state = wait + extra;
+    if (state != last_wait) {
+      last_wait = state;
+      plan_reporter().waiting(node, case_cells, case_cells, shown, wait.empty() ? "ok" : wait,
+        extra);
+      RCLCPP_INFO(
+        logger, "[fill] player_prefill: %zu pieces read in the case%s%s",
+        shown.size(), wait.empty() || wait == "checking" ? "" : " - ",
+        wait.empty() || wait == "checking" ? "" : last_message.c_str());
+    }
+    if (solution && same >= stable) {
+      RCLCPP_INFO(
+        logger, "[fill] player_prefill: pieces put by hand (# below):\n%s",
+        tukamukai::render(case_cells, case_cells, *solution, filled).c_str());
+      return PlayerPrefill{frame, *placed, *solution};
+    }
+  }
+  RCLCPP_ERROR(
+    logger, "[fill] player_prefill: could not start within %.0f s: %s", wait_sec,
+    last_message.c_str());
+  return std::nullopt;
 }
 
 // 撮影姿勢ごとに認識位置と真上からの位置を比べ、取っ手の上へ手を下ろす
@@ -3153,13 +3296,46 @@ int main(int argc, char ** argv)
     const double case_yaw = angles::from_degrees(case_yaw_deg);
     const double cs = std::cos(case_yaw);
     const double sn = std::sin(case_yaw);
-    const tukamukai::CaseFrame frame{
+    tukamukai::CaseFrame frame{
       case_x + case_wall * (cs - sn), case_y + case_wall * (sn + cs), 0.0, case_yaw,
       tukamukai::kDefaultCellSize};
     const tukamukai::PieceCounts pieces = case_cells == 8 ?
       tukamukai::PieceCounts{{'O', 3}, {'J', 3}, {'I', 2}, {'T', 2}, {'S', 2}, {'Z', 2}, {'L', 2}} :
     tukamukai::PieceCounts{{'I', 1}, {'S', 1}, {'L', 2}};
-    auto solution = tukamukai::solve(case_cells, case_cells, pieces);
+    // 人が先にケースへ置いたピースをカメラで読んで、残りを解く（player_prefill、2026-12-19。8×8 だけ）
+    const bool player_prefill = node->get_parameter_or<bool>("player_prefill", false);
+    std::optional<PlayerPrefill> player;
+    if (player_prefill) {
+      if (case_cells != 8 || piece_source != "camera") {
+        RCLCPP_ERROR(
+          logger, "[fill] player_prefill needs an 8x8 case and piece_source:=camera");
+        rclcpp::shutdown(); spin_thread.join(); return 1;
+      }
+      player = wait_player_prefill(
+        controller, logger, node, *tf_buffer, observe_cfg, case_cells, frame.cell_size, pieces,
+        static_cast<int>(node->get_parameter_or<int64_t>("player_prefill_count", 3)),
+        static_cast<int>(node->get_parameter_or<int64_t>("player_prefill_stable", 3)),
+        node->get_parameter_or<double>("player_prefill_wait_sec", 120.0));
+      if (!player) {
+        plan_reporter().stopped();
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        rclcpp::shutdown(); spin_thread.join(); return 1;
+      }
+      // ケースはもう見つけた（人が置いたピースで黒い円が隠れるので、あとで撮り直さない）
+      if (observe_cfg.case_from_camera) {
+        frame = player->frame;
+      } else {
+        RCLCPP_INFO(
+          logger,
+          "[fill] player_prefill: read the pieces with the case seen at (%.3f, %.3f) %.1f deg; "
+          "placing with the fixed case (%.3f, %.3f) %.1f deg",
+          player->frame.x, player->frame.y, angles::to_degrees(player->frame.yaw),
+          case_x, case_y, case_yaw_deg);
+      }
+      observe_cfg.case_from_camera = false;
+    }
+    auto solution = player ? std::optional<std::vector<tukamukai::Placement>>(player->solution) :
+      tukamukai::solve(case_cells, case_cells, pieces);
     // ソルバーの出した順。決め打ちの置き場（tray_file なし）は、この順で種類を割り当てる
     // （docs/real_robot.md の表・図と同じ並び。置く順番を変えても置き場の並びは変えない）
     const auto solver_order = solution;
@@ -3167,10 +3343,16 @@ int main(int argc, char ** argv)
     // 8×8 のいちばん手前の行の I 2 個は土台から約 0.16 m、次の J・O は約 0.19 m と近く、肘の制限で
     // 届きにくい。ロボットは残りを置く。置く順番は、先に置いたピースのマスを壁として計算し直す
     // case_cells:=0 で 4×4 と分かったときは、先に置かない（prefill_count は 8×8 のための値）
-    const int prefill_count = board_auto && case_cells == 4 ? 0 :
+    const int prefill_count = player || (board_auto && case_cells == 4) ? 0 :
       static_cast<int>(node->get_parameter_or<int64_t>("prefill_count", 0));
     std::vector<tukamukai::Placement> prefilled;
     std::set<tukamukai::Cell> filled;
+    if (player) {
+      prefilled = player->placed;
+      for (const auto & p : prefilled) {
+        filled.insert(p.cells.begin(), p.cells.end());
+      }
+    }
     if (solution && prefill_count > 0) {
       std::vector<size_t> idx(solution->size());
       for (size_t i = 0; i < idx.size(); ++i) {
@@ -3338,7 +3520,16 @@ int main(int argc, char ** argv)
       std::vector<tukamukai::TraySpot> expected_sources;
       // case_cells:=0 で 4×4 と分かったときは、8×8 用の置き場の割り当て（tray_file）を使わない
       if (solution && solver_order && !tray_file.empty() && !(board_auto && case_cells == 4)) {
-        const auto layout = read_tray_file(tray_file);
+        auto layout = read_tray_file(tray_file);
+        // 人がケースに置いたピース（player_prefill）は置き場から取ったものなので、同じ種類の置き場を
+        // 1 か所ずつ（後ろから）除いて数を合わせる。どの置き場から取ったかは分からないが、
+        // 割り当ては同じ種類が複数見えたときに選ぶ目安にしか使わない
+        for (const auto & p : prefilled) {
+          if (!player || !layout) {break;}
+          const auto it = std::find_if(
+            layout->rbegin(), layout->rend(), [&](const auto & t) {return t.kind == p.kind;});
+          if (it != layout->rend()) {layout->erase(std::next(it).base());}
+        }
         std::vector<tukamukai::TraySpot> by_solver;
         std::string assignment_error;
         if (layout && tukamukai::assign_tray_spots(

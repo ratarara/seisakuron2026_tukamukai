@@ -101,6 +101,11 @@ FILL_ARGS = {
     # 関節で動く経路が見つからなかったら、探す時間を延ばして 3 回まで探し直す（4×4・8×8 とも）
     'move_attempts': ('3', 'joint moves: plan again up to this many times if no path is found'),
     'carry_turn_speed_deg': ('0.0', 'turn the wrist while carrying [deg/s] (0 = after)'),
+    # 人が先にケースへ置いたピースをカメラで読み、残りを解いて置く（8×8 だけ、2026-12-19）
+    'player_prefill': ('false', '8x8: read the pieces put in the case by hand, then fill it'),
+    'player_prefill_count': ('3', 'player_prefill: number of pieces put by hand (0 = any)'),
+    'player_prefill_stable': ('3', 'player_prefill: same reading in this many images to start'),
+    'player_prefill_wait_sec': ('120.0', 'player_prefill: give up after this many seconds'),
     'empty_speed': ('0.0', 'straight-line speed [m/s] without a piece (0 = carry_speed)'),
     'empty_speed_scale': ('0.0', 'joint speed scale without a piece (0 = speed_scale)'),
     'slow_dz': (
@@ -168,6 +173,11 @@ def layout_lines_8x8(context, value):
     if camera:
         lines.append('        （case_source:=camera：始めに撮影姿勢 B でケースを見つけ、その位置と向きに'
                      '置く。上の位置は目安で、数 cm ずれてもよい）')
+    if LaunchConfiguration('player_prefill').perform(context).lower() == 'true':
+        count = int(value('player_prefill_count'))
+        lines.append(f'人が置くピース（player_prefill）：{count or "好きな数の"} 個を選んで、ケースの'
+                     'マス目に合わせて好きな所に置く。ロボットは撮影姿勢 B でケースを見て、解ける'
+                     '置き方が読めたら残りを置き始める（画面に読めた結果と待っている理由が出る）')
     if prefill > 0:
         lines.append(f'先に置くピース：{prefill} 個。下に出る「[fill] put these ... by hand」の'
                      '位置と向き（マス）に、ケースに置いてから始める')
