@@ -407,7 +407,7 @@ public:
     const std::vector<geometry_msgs::msg::Pose> & waypoints, const double speed,
     const std::shared_ptr<std::atomic<bool>> & stop, const rclcpp::Logger & logger,
     bool & stopped_by_user, const std::string & what, const bool allow_partial = false,
-    const bool log_error = true)
+    const bool log_error = true, const double turn_speed_deg = 10.0)
   {
     stopped_by_user = false;
     if (waypoints.empty() || speed <= 0.0) {
@@ -425,11 +425,17 @@ public:
         w.position.x - prev.x, w.position.y - prev.y, w.position.z - prev.z);
       prev = w.position;
     }
-    tf2::Quaternion q_start;
-    tf2::Quaternion q_goal;
-    tf2::fromMsg(start.orientation, q_start);
-    tf2::fromMsg(waypoints.back().orientation, q_goal);
-    const double turn = q_start.angleShortestPath(q_goal);  // [rad]
+    // 手の向きの変化 [rad]：中継点ごとの変化の合計（中継点で回す向きを決めたとき、
+    // 始めと終わりの差だけでは回す量が分からない。例：270° 回すと差は 90°）
+    double turn = 0.0;
+    tf2::Quaternion q_prev;
+    tf2::fromMsg(start.orientation, q_prev);
+    for (const auto & w : waypoints) {
+      tf2::Quaternion q;
+      tf2::fromMsg(w.orientation, q);
+      turn += q_prev.angleShortestPath(q);
+      q_prev = q;
+    }
     // もう着いている（0.5 mm 未満、かつ向きの差 0.1° 未満）ときは動かない。
     // 向きだけを直すとき（傾きの補正）は、位置がほとんど変わらなくても動く
     if (length < 0.0005 && turn < angles::from_degrees(0.1)) {return true;}
@@ -463,7 +469,7 @@ public:
     // 一定の速さで動くよう、各点の時刻を付け直す（点は経路上にほぼ等間隔に並ぶ）。
     // 向きを変えるときは、毎秒 10° より速く回らないようにする
     const double duration = std::max(
-      {length * fraction / speed, turn / angles::from_degrees(10.0), 0.1});
+      {length * fraction / speed, turn / angles::from_degrees(turn_speed_deg), 0.1});
     for (size_t i = 0; i < points.size(); ++i) {
       const double t = duration * static_cast<double>(i) / static_cast<double>(points.size() - 1);
       points[i].time_from_start = rclcpp::Duration::from_seconds(t);
@@ -1145,6 +1151,8 @@ struct MotionConfig
   double slow_dz;
   // ピースを持っていないときの直線の速さ [m/s]（つかむために下ろす前半・離れる・真上での位置合わせ）
   double empty_speed;
+  // 横に運びながら手首を回すときの、手の向きの速さ [deg/s]。0 以下なら運んでから回す（前と同じ）
+  double carry_turn_speed_deg;
 };
 
 // 手の向きを選ぶ（腕は動かさない）。届く候補がなければ false
@@ -1262,7 +1270,59 @@ bool pick_and_place_piece(
   // 置く場所の上へ運ぶ。まっすぐ運べないとき（つかんだときの腕の形によっては、途中で関節の
   // 限界に当たる。2026-12-14 の Mock の 8×8 で、右の置き場の土台に近い L から奥へ運ぶとき）は、
   // 関節で動く普通の計画で運ぶ。持ち上げた高さなので、周りには当たらない
+  // 横に運びながら手首を回す（carry_turn_speed_deg > 0、2026-12-19）。回す向きを決めるため、
+  // 45° 以内ごとに中継点を置く（まっすぐな動きは、中継点のあいだを近い向きで回る）。
+  // まっすぐ計算できなければ false（腕は動かない）で、運んでから回す前のやり方に戻す
+  bool turned_while_carrying = false;
+  const auto carry_and_turn = [&]() {
+      const double dist = std::hypot(place_above.x - above.x, place_above.y - above.y);
+      if (c.carry_turn_speed_deg <= 0.0 || std::abs(yaw.wrist_turn) < 0.5 || dist < 0.04) {
+        return false;
+      }
+      const int n = std::max(2, static_cast<int>(std::ceil(std::abs(yaw.wrist_turn) / 45.0)));
+      std::vector<geometry_msgs::msg::Pose> waypoints;
+      for (int i = 1; i <= n; ++i) {
+        const double r = static_cast<double>(i) / n;
+        HandPose w = place_above;
+        w.x = above.x + (place_above.x - above.x) * r;
+        w.y = above.y + (place_above.y - above.y) * r;
+        w.yaw = yaw.pick_hand + yaw.wrist_turn * r;
+        geometry_msgs::msg::Pose command = to_pose(w);
+        if (c.comp.enabled) {
+          command.position.x += at_place.x;
+          command.position.y += at_place.y;
+          command.position.z += at_place.z;
+          command.orientation = tilt_orientation(command.orientation, at_place.rx, at_place.ry);
+        }
+        waypoints.push_back(command);
+      }
+      const char * what = "move sideways and turn the wrist";
+      if (!robot.move_hand_cartesian(
+          waypoints, c.carry_speed, nullptr, logger, stopped, what, false, false,
+          c.carry_turn_speed_deg))
+      {
+        return false;
+      }
+      turned_while_carrying = true;
+      // 手の向きが置く向きになったかを確かめ、ずれていれば手首だけ回して合わせる
+      const double yaw_error = std::remainder(robot.current_hand_yaw_deg() - yaw.place_hand, 360.0);
+      RCLCPP_INFO(
+        logger, "[pick_move] %s (%.0f deg) : OK, hand yaw error %.1f deg", what, yaw.wrist_turn,
+        yaw_error);
+      if (std::abs(yaw_error) > 2.0 &&
+        !step(robot.rotate_wrist_to(yaw.place_hand, logger), "rotate the wrist (fix)"))
+      {
+        return false;
+      }
+      return !c.comp.enabled || step(
+        robot.correct_position(
+          to_pose(place_above), c.carry_speed, c.comp, at_place, logger,
+          piece_context + ": " + what, c.comp_stop_on_fail),
+        "correct above the place");
+    };
   const auto move_sideways = [&]() {
+      if (carry_and_turn()) {return true;}
+      if (turned_while_carrying || robot.aborted()) {return false;}
       if (compensated(place_above_before_turn, c.carry_speed, at_place, "move sideways")) {
         return true;
       }
@@ -1351,7 +1411,7 @@ bool pick_and_place_piece(
     check_grasp() &&
     straight(above, c.carry_speed, "lift") &&
     move_sideways() &&
-    (std::abs(yaw.wrist_turn) < 0.5 ||
+    (std::abs(yaw.wrist_turn) < 0.5 || turned_while_carrying ||
     step(robot.rotate_wrist_to(yaw.place_hand, logger), "rotate the wrist")) &&
     put_down() &&
     gripper(c.place_open_deg, false, "release") &&
@@ -1797,11 +1857,8 @@ bool refine_from_above(
         return false;
       }
       RCLCPP_WARN(logger, "[refine] %s; continuing with initial estimate", reason);
-      if (o.refine_hand_yaw == "observe" &&
-        !robot.rotate_wrist_to(yaw.pick_hand, logger))
-      {
-        return false;
-      }
+      // 手首は回さない：このあと、つかむ場所の真上へ動くとき（move_arm_planar）に、つかむ向きへ
+      // 手首も合わせる（2026-12-19。前は、ここで別に回していた）
       return true;
     };
   for (int iter = 0; iter < o.refine_max_iter; ++iter) {
@@ -1861,11 +1918,7 @@ bool refine_from_above(
       std::abs(turn) < 20.0 ? "" : ", yaw not used");
     m = next;
     yaw = next_yaw;
-    if (o.refine_hand_yaw == "observe" &&
-      !robot.rotate_wrist_to(yaw.pick_hand, logger))
-    {
-      return false;
-    }
+    // 手首は、このあと真上へ動くときに合わせる（上と同じ）
     if (best_dist < o.refine_done) {return true;}
   }
   return true;
@@ -2670,7 +2723,8 @@ int main(int argc, char ** argv)
     comp_stop_on_fail,
     node->get_parameter_or<bool>("refine_stop_on_fail", true),
     node->get_parameter_or<double>("slow_dz", 0.0),
-    empty_speed};
+    empty_speed,
+    node->get_parameter_or<double>("carry_turn_speed_deg", 0.0)};
 
   // fill の個数・半径は home 動作より前に検査し、不正な配置では腕を動かさない。
   if (mode == "fill_4x4" && board_auto) {

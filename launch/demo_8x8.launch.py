@@ -72,6 +72,8 @@ DEFAULTS = {
     # ピースを持っていないとき（撮影姿勢・撮り直し・つかむ場所の真上へ、つかむ前に下ろす前半、
     # 離したあと）はもっと速く。持っているときは speed_scale 0.3・carry_speed 0.05 のまま
     'empty_speed': ('0.08', 'straight-line speed [m/s] without a piece'),
+    # 置く向きへの手首の回転を、横に運びながら行う（運んでから回すのより約 2 秒速い）
+    'carry_turn_speed_deg': ('45.0', 'turn the wrist while carrying at this speed [deg/s]'),
     'empty_speed_scale': ('0.5', 'joint speed scale without a piece (holding: speed_scale)'),
 }
 

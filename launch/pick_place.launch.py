@@ -68,6 +68,10 @@ NODE_ARGS = {
     'empty_speed_scale': (
         '0.0', float, 'speed scale of joint moves without a piece (0 = same as speed_scale)',
     ),
+    'carry_turn_speed_deg': (
+        '0.0', float, 'turn the wrist while moving sideways at this speed [deg/s] '
+        '(0 = turn after moving)',
+    ),
     'slow_dz': (
         '0.0', float, 'pick_move / fill_4x4: when going down, use carry_speed until this high [m] '
         'above the target, then lift_speed (0 = lift_speed all the way)',
