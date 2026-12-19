@@ -98,6 +98,9 @@ FILL_ARGS = {
         '0.0', 'straight-line speed away from the piece (lift, move sideways, move away) '
         '[m/s]. 0 = same as lift_speed',
     ),
+    # 関節で動く経路が見つからなかったら、探す時間を延ばして 3 回まで探し直す（4×4・8×8 とも）
+    'move_attempts': ('3', 'joint moves: plan again up to this many times if no path is found'),
+    'carry_turn_speed_deg': ('0.0', 'turn the wrist while carrying [deg/s] (0 = after)'),
     'empty_speed': ('0.0', 'straight-line speed [m/s] without a piece (0 = carry_speed)'),
     'empty_speed_scale': ('0.0', 'joint speed scale without a piece (0 = speed_scale)'),
     'slow_dz': (

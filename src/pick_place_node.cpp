@@ -23,6 +23,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdarg>
+#include <cstring>
+#include <deque>
 #include <future>
 #include <fstream>
 #include <iostream>
@@ -43,7 +46,9 @@
 #include "geometry_msgs/msg/pose.hpp"
 #include "moveit/move_group_interface/move_group_interface.hpp"
 #include "moveit/robot_state/robot_state.hpp"
+#include "moveit/utils/moveit_error_code.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "rcutils/logging.h"
 #include "std_msgs/msg/string.hpp"
 #include "tf2/utils.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
@@ -243,12 +248,45 @@ public:
     set_speed_scale(holding ? held_scale_ : empty_scale_);
   }
 
+  // 設定した目標へ関節で動く（MoveIt の move）。経路の探し方がランダムなので、たまに見つからない
+  // ことがある。失敗したら、探す時間を延ばして最大 move_attempts 回まで探し直す（2026-12-19）。
+  // 動き始めの腕の形が制約（ねじり・肘）の外なら、その 1 回だけ制約を外して探す
+  bool move_arm_with_retry()
+  {
+    const auto logger = rclcpp::get_logger("tukamukai_pick_place");
+    bool constraints_off = false;
+    bool ok = false;
+    for (int attempt = 1; attempt <= move_attempts_ && !ok && !aborted_; ++attempt) {
+      move_group_arm_->setPlanningTime(attempt == 1 ? 5.0 : 10.0);
+      const auto code = move_group_arm_->move();
+      ok = static_cast<bool>(code);
+      if (ok) {break;}
+      RCLCPP_WARN(
+        logger, "[move] attempt %d/%d failed: %s", attempt, move_attempts_,
+        moveit::core::errorCodeToString(code).c_str());
+      if (code.val == moveit_msgs::msg::MoveItErrorCodes::START_STATE_VIOLATES_PATH_CONSTRAINTS &&
+        !constraints_off)
+      {
+        RCLCPP_WARN(
+          logger, "[move] the arm is outside the joint constraints now; "
+          "planning this move without them");
+        move_group_arm_->clearPathConstraints();
+        constraints_off = true;
+      }
+    }
+    if (constraints_off) {move_group_arm_->setPathConstraints(path_constraints_);}
+    move_group_arm_->setPlanningTime(5.0);
+    return ok;
+  }
+
+  void set_move_attempts(const int n) {move_attempts_ = std::max(1, n);}
+
   // アームを目標位置・姿勢（Pose）に動かす。成功したら true
   // （ステップ実行の確認は、これを呼ぶ control_arm 側で行う）
   bool move_arm_to_pose(const geometry_msgs::msg::Pose & pose)
   {
     move_group_arm_->setPoseTarget(pose);
-    return static_cast<bool>(move_group_arm_->move());
+    return move_arm_with_retry();
   }
 
   // アームを目標位置（x, y, z [m]）・姿勢（roll, pitch, yaw [deg]）に動かす。成功したら true
@@ -278,7 +316,7 @@ public:
   {
     if (!confirm_step("Move arm to named pose '" + name + "'")) {return false;}
     move_group_arm_->setNamedTarget(name);
-    return static_cast<bool>(move_group_arm_->move());
+    return move_arm_with_retry();
   }
 
   // グリッパを角度[rad]を指定して開閉する。成功したら true
@@ -407,7 +445,7 @@ public:
     const std::vector<geometry_msgs::msg::Pose> & waypoints, const double speed,
     const std::shared_ptr<std::atomic<bool>> & stop, const rclcpp::Logger & logger,
     bool & stopped_by_user, const std::string & what, const bool allow_partial = false,
-    const bool log_error = true)
+    const bool log_error = true, const double turn_speed_deg = 10.0)
   {
     stopped_by_user = false;
     if (waypoints.empty() || speed <= 0.0) {
@@ -425,11 +463,17 @@ public:
         w.position.x - prev.x, w.position.y - prev.y, w.position.z - prev.z);
       prev = w.position;
     }
-    tf2::Quaternion q_start;
-    tf2::Quaternion q_goal;
-    tf2::fromMsg(start.orientation, q_start);
-    tf2::fromMsg(waypoints.back().orientation, q_goal);
-    const double turn = q_start.angleShortestPath(q_goal);  // [rad]
+    // 手の向きの変化 [rad]：中継点ごとの変化の合計（中継点で回す向きを決めたとき、
+    // 始めと終わりの差だけでは回す量が分からない。例：270° 回すと差は 90°）
+    double turn = 0.0;
+    tf2::Quaternion q_prev;
+    tf2::fromMsg(start.orientation, q_prev);
+    for (const auto & w : waypoints) {
+      tf2::Quaternion q;
+      tf2::fromMsg(w.orientation, q);
+      turn += q_prev.angleShortestPath(q);
+      q_prev = q;
+    }
     // もう着いている（0.5 mm 未満、かつ向きの差 0.1° 未満）ときは動かない。
     // 向きだけを直すとき（傾きの補正）は、位置がほとんど変わらなくても動く
     if (length < 0.0005 && turn < angles::from_degrees(0.1)) {return true;}
@@ -463,7 +507,7 @@ public:
     // 一定の速さで動くよう、各点の時刻を付け直す（点は経路上にほぼ等間隔に並ぶ）。
     // 向きを変えるときは、毎秒 10° より速く回らないようにする
     const double duration = std::max(
-      {length * fraction / speed, turn / angles::from_degrees(10.0), 0.1});
+      {length * fraction / speed, turn / angles::from_degrees(turn_speed_deg), 0.1});
     for (size_t i = 0; i < points.size(); ++i) {
       const double t = duration * static_cast<double>(i) / static_cast<double>(points.size() - 1);
       points[i].time_from_start = rclcpp::Duration::from_seconds(t);
@@ -665,7 +709,7 @@ public:
       angles::to_degrees(state->getVariablePosition(kForearmTwistJoint)),
       angles::to_degrees(state->getVariablePosition(kWristJoint)));
     move_group_arm_->setJointValueTarget(joints);
-    return static_cast<bool>(move_group_arm_->move());
+    return move_arm_with_retry();
   }
 
   // pose の位置に、手の向きを届くことが分かっている -90° にした、平らな形の腕の状態を IK で
@@ -844,7 +888,7 @@ public:
     std::vector<double> joints;
     state->copyJointGroupPositions("arm", joints);
     move_group_arm_->setJointValueTarget(joints);
-    if (!static_cast<bool>(move_group_arm_->move())) {return false;}
+    if (!move_arm_with_retry()) {return false;}
     RCLCPP_INFO(
       logger, "[wrist] wrist joint turned %.1f: hand yaw %.1f -> %.1f (target %.1f) [deg]", turn,
       yaw0,
@@ -895,6 +939,7 @@ private:
   }
 
   std::shared_ptr<MoveGroupInterface> move_group_arm_;
+  int move_attempts_ = 1;
   double held_scale_ = 1.0;
   double empty_scale_ = 1.0;
   bool holding_ = false;
@@ -1145,6 +1190,8 @@ struct MotionConfig
   double slow_dz;
   // ピースを持っていないときの直線の速さ [m/s]（つかむために下ろす前半・離れる・真上での位置合わせ）
   double empty_speed;
+  // 横に運びながら手首を回すときの、手の向きの速さ [deg/s]。0 以下なら運んでから回す（前と同じ）
+  double carry_turn_speed_deg;
 };
 
 // 手の向きを選ぶ（腕は動かさない）。届く候補がなければ false
@@ -1262,7 +1309,59 @@ bool pick_and_place_piece(
   // 置く場所の上へ運ぶ。まっすぐ運べないとき（つかんだときの腕の形によっては、途中で関節の
   // 限界に当たる。2026-12-14 の Mock の 8×8 で、右の置き場の土台に近い L から奥へ運ぶとき）は、
   // 関節で動く普通の計画で運ぶ。持ち上げた高さなので、周りには当たらない
+  // 横に運びながら手首を回す（carry_turn_speed_deg > 0、2026-12-19）。回す向きを決めるため、
+  // 45° 以内ごとに中継点を置く（まっすぐな動きは、中継点のあいだを近い向きで回る）。
+  // まっすぐ計算できなければ false（腕は動かない）で、運んでから回す前のやり方に戻す
+  bool turned_while_carrying = false;
+  const auto carry_and_turn = [&]() {
+      const double dist = std::hypot(place_above.x - above.x, place_above.y - above.y);
+      if (c.carry_turn_speed_deg <= 0.0 || std::abs(yaw.wrist_turn) < 0.5 || dist < 0.04) {
+        return false;
+      }
+      const int n = std::max(2, static_cast<int>(std::ceil(std::abs(yaw.wrist_turn) / 45.0)));
+      std::vector<geometry_msgs::msg::Pose> waypoints;
+      for (int i = 1; i <= n; ++i) {
+        const double r = static_cast<double>(i) / n;
+        HandPose w = place_above;
+        w.x = above.x + (place_above.x - above.x) * r;
+        w.y = above.y + (place_above.y - above.y) * r;
+        w.yaw = yaw.pick_hand + yaw.wrist_turn * r;
+        geometry_msgs::msg::Pose command = to_pose(w);
+        if (c.comp.enabled) {
+          command.position.x += at_place.x;
+          command.position.y += at_place.y;
+          command.position.z += at_place.z;
+          command.orientation = tilt_orientation(command.orientation, at_place.rx, at_place.ry);
+        }
+        waypoints.push_back(command);
+      }
+      const char * what = "move sideways and turn the wrist";
+      if (!robot.move_hand_cartesian(
+          waypoints, c.carry_speed, nullptr, logger, stopped, what, false, false,
+          c.carry_turn_speed_deg))
+      {
+        return false;
+      }
+      turned_while_carrying = true;
+      // 手の向きが置く向きになったかを確かめ、ずれていれば手首だけ回して合わせる
+      const double yaw_error = std::remainder(robot.current_hand_yaw_deg() - yaw.place_hand, 360.0);
+      RCLCPP_INFO(
+        logger, "[pick_move] %s (%.0f deg) : OK, hand yaw error %.1f deg", what, yaw.wrist_turn,
+        yaw_error);
+      if (std::abs(yaw_error) > 2.0 &&
+        !step(robot.rotate_wrist_to(yaw.place_hand, logger), "rotate the wrist (fix)"))
+      {
+        return false;
+      }
+      return !c.comp.enabled || step(
+        robot.correct_position(
+          to_pose(place_above), c.carry_speed, c.comp, at_place, logger,
+          piece_context + ": " + what, c.comp_stop_on_fail),
+        "correct above the place");
+    };
   const auto move_sideways = [&]() {
+      if (carry_and_turn()) {return true;}
+      if (turned_while_carrying || robot.aborted()) {return false;}
       if (compensated(place_above_before_turn, c.carry_speed, at_place, "move sideways")) {
         return true;
       }
@@ -1351,7 +1450,7 @@ bool pick_and_place_piece(
     check_grasp() &&
     straight(above, c.carry_speed, "lift") &&
     move_sideways() &&
-    (std::abs(yaw.wrist_turn) < 0.5 ||
+    (std::abs(yaw.wrist_turn) < 0.5 || turned_while_carrying ||
     step(robot.rotate_wrist_to(yaw.place_hand, logger), "rotate the wrist")) &&
     put_down() &&
     gripper(c.place_open_deg, false, "release") &&
@@ -1373,12 +1472,88 @@ bool run_pick_move(
 // ソルバーの答えから置く位置・向きを計算する（board_geometry）。
 // 途中で届かないと分かるとピースを持ったまま止まるので、動き出す前に全部のピースの手の向きを
 // 確かめる。手首が 1 回も回らない組み合わせなら、動かさずに false を返す
+// 途中で止まったときに、デモの画面へ理由を出すため、このプログラムの中で出たエラーのログ
+// （MoveIt のものも含む）と、関節で動く経路の探し直しの失敗（[move] の警告）を、直近の数行だけ
+// 覚えておく（2026-12-19）。rclcpp のログの出力先の手前に挟む
+namespace error_log
+{
+struct Line
+{
+  double time;
+  std::string text;
+};
+std::mutex mutex;
+std::deque<Line> lines;
+rcutils_logging_output_handler_t previous = nullptr;
+
+void handler(
+  const rcutils_log_location_t * location, int severity, const char * name,
+  rcutils_time_point_value_t timestamp, const char * format, va_list * args)
+{
+  // どの動きで失敗したか（[pick_move] ... : FAILED、INFO）も拾う
+  const bool move_warn = severity == RCUTILS_LOG_SEVERITY_WARN &&
+    std::strncmp(format, "[move]", 6) == 0;
+  const bool step_info = severity == RCUTILS_LOG_SEVERITY_INFO &&
+    std::strncmp(format, "[pick_move] %s : %s", 19) == 0;
+  if (severity >= RCUTILS_LOG_SEVERITY_ERROR || move_warn || step_info) {
+    char buf[400];
+    va_list copy;
+    va_copy(copy, *args);
+    std::vsnprintf(buf, sizeof(buf), format, copy);
+    va_end(copy);
+    const size_t len = std::strlen(buf);
+    if (step_info && (len < 6 || std::strcmp(buf + len - 6, "FAILED") != 0)) {
+      if (previous) {previous(location, severity, name, timestamp, format, args);}
+      return;
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    lines.push_back({static_cast<double>(timestamp) * 1e-9, buf});
+    while (lines.size() > 8) {lines.pop_front();}
+  }
+  if (previous) {previous(location, severity, name, timestamp, format, args);}
+}
+
+// rclcpp::init のあとに呼ぶ
+void install()
+{
+  previous = rcutils_logging_get_output_handler();
+  rcutils_logging_set_output_handler(handler);
+}
+
+// 直近 within_sec 秒のログを、古い順に JSON の文字列の配列にする
+std::string recent_json(const double within_sec = 60.0)
+{
+  std::lock_guard<std::mutex> lock(mutex);
+  const double now = lines.empty() ? 0.0 : lines.back().time;
+  std::string out = "[";
+  bool first = true;
+  for (const auto & l : lines) {
+    if (now - l.time > within_sec) {continue;}
+    std::string e;
+    for (const char ch : l.text) {
+      if (ch == '"' || ch == '\\') {
+        e += '\\';
+        e += ch;
+      } else if (static_cast<unsigned char>(ch) < 0x20) {
+        e += ' ';
+      } else {
+        e += ch;
+      }
+    }
+    out += std::string(first ? "" : ", ") + "\"" + e + "\"";
+    first = false;
+  }
+  return out + "]";
+}
+}  // namespace error_log
+
 // fill_4x4 の解と進み具合を、トピック /tukamukai/plan（std_msgs/String、JSON）に出す（#35）。
 // デモの画面（demo_view.py）が、これを読んで解の盤面と今何個目かを描く。
 // 後から起動した画面にも届くよう、最後の 1 つを残す（transient_local）。
 // {"rows": 4, "cols": 4, "pieces": [{"kind": "L", "cells": [[1, 0], ...]}, ...],
 //  "current": 今運んでいる番号（0 から。なければ -1）, "done": 置いた数,
-//  "phase": "ready" / "working" / "done" / "stopped"}
+//  "phase": "ready" / "working" / "done" / "stopped",
+//  "errors": ["...", ...]}（stopped のときだけ。直近のエラーのログ、古い順）
 class PlanReporter
 {
 public:
@@ -1441,7 +1616,7 @@ private:
 public:
   // 何も start していなければ何もしない（fill_4x4 以外のモード）。current・done はロボットが
   // 置くピースの中での番号・数（先に置いたピースの分は、ここで足す）
-  void update(int current, int done, const std::string & phase)
+  void update(int current, int done, const std::string & phase, const std::string & extra = "")
   {
     current_ = current;
     done_ = done;
@@ -1450,12 +1625,13 @@ public:
     msg.data = "{" + pieces_ + ", \"current\": " +
       std::to_string(current < 0 ? -1 : current + offset_) + ", \"done\": " +
       std::to_string(done + offset_) + ", \"prefilled\": " + std::to_string(offset_) +
-      ", \"phase\": \"" + phase + "\"}";
+      ", \"phase\": \"" + phase + "\"" + extra + "}";
     pub_->publish(msg);
   }
 
   // 途中で止まったとき：最後に始めたピースのところで止まったことにする
-  void stopped() {update(current_, done_, "stopped");}
+  // 直近のエラーのログ（error_log）も "errors" に入れる。デモの画面が、理由を日本語にして出す
+  void stopped() {update(current_, done_, "stopped", ", \"errors\": " + error_log::recent_json());}
 
 private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_;
@@ -1884,11 +2060,8 @@ bool refine_from_above(
         return false;
       }
       RCLCPP_WARN(logger, "[refine] %s; continuing with initial estimate", reason);
-      if (o.refine_hand_yaw == "observe" &&
-        !robot.rotate_wrist_to(yaw.pick_hand, logger))
-      {
-        return false;
-      }
+      // 手首は回さない：このあと、つかむ場所の真上へ動くとき（move_arm_planar）に、つかむ向きへ
+      // 手首も合わせる（2026-12-19。前は、ここで別に回していた）
       return true;
     };
   for (int iter = 0; iter < o.refine_max_iter; ++iter) {
@@ -1962,11 +2135,7 @@ bool refine_from_above(
       std::abs(turn) < 20.0 ? "" : ", yaw not used");
     m = next;
     yaw = next_yaw;
-    if (o.refine_hand_yaw == "observe" &&
-      !robot.rotate_wrist_to(yaw.pick_hand, logger))
-    {
-      return false;
-    }
+    // 手首は、このあと真上へ動くときに合わせる（上と同じ）
     if (best_dist < o.refine_done) {return true;}
   }
   return true;
@@ -2514,6 +2683,7 @@ bool run_rotation_test(
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
+  error_log::install();
   rclcpp::NodeOptions node_options;
   node_options.automatically_declare_parameters_from_overrides(true);
   auto node = rclcpp::Node::make_shared("tukamukai_pick_place", node_options);
@@ -2724,6 +2894,9 @@ int main(int argc, char ** argv)
   const double empty_speed_scale = empty_scale_param > 0.0 ? empty_scale_param : speed_scale;
   controller.set_speed_scales(speed_scale, empty_speed_scale);
   controller.set_step_by_step(step_by_step);
+  // 関節で動く経路が見つからなかったときに探し直す回数（1 なら探し直さない）
+  controller.set_move_attempts(
+    static_cast<int>(node->get_parameter_or<int64_t>("move_attempts", 1)));
   controller.set_gripper_angles(gripper_open_deg, gripper_grasp_deg);
 
   RCLCPP_INFO(
@@ -2771,7 +2944,8 @@ int main(int argc, char ** argv)
     comp_stop_on_fail,
     node->get_parameter_or<bool>("refine_stop_on_fail", true),
     node->get_parameter_or<double>("slow_dz", 0.0),
-    empty_speed};
+    empty_speed,
+    node->get_parameter_or<double>("carry_turn_speed_deg", 0.0)};
 
   // fill の個数・半径は home 動作より前に検査し、不正な配置では腕を動かさない。
   if (mode == "fill_4x4" && board_auto) {
@@ -3192,7 +3366,11 @@ int main(int argc, char ** argv)
         run_fill_4x4(controller, logger, frame, *solution, *spots, piece_source == "tray", motion,
           case_cells);
     }
-    if (!ok) {plan_reporter().stopped();}
+    if (!ok) {
+      plan_reporter().stopped();
+      // 終了する前に、デモの画面に「止まった」と理由が届くよう少し待つ
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
     keep_gripper = true;
   } else if (keep_start) {
     ok = run_lift_place(controller, logger, lift_dz, lift_speed, gripper_open_deg);
