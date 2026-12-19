@@ -160,6 +160,19 @@ NODE_ARGS = {
         '0', int, 'fill_4x4: put this many pieces (nearest to the base) in the case by hand '
         'before starting; the robot places the rest',
     ),
+    'player_prefill': (
+        'false', bool, 'fill_4x4 (8x8, camera): first read the pieces a player put in the case '
+        'by hand (at the show pose), then solve and place the rest',
+    ),
+    'player_prefill_count': (
+        '3', int, 'player_prefill: start when this many pieces are in the case (0 = any)',
+    ),
+    'player_prefill_stable': (
+        '3', int, 'player_prefill: start when the same pieces are read in this many images',
+    ),
+    'player_prefill_wait_sec': (
+        '120.0', float, 'player_prefill: stop if no solvable placement is read within [s]',
+    ),
     'observe_x': ('0.30', float, 'fill_4x4 (camera): hand x [m] to look at the pieces'),
     'observe_y': ('0.17', float, 'fill_4x4 (camera): hand y [m] to look at the pieces'),
     'observe_z': ('0.30', float, 'fill_4x4 (camera): hand height [m] to look at the pieces'),

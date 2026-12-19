@@ -1,8 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
+
 #include <string>
 #include <vector>
 
+#include "tukamukai/grasp_yaw.hpp"
 #include "tukamukai/piece_assignment.hpp"
 #include "tukamukai/solver.hpp"
 
@@ -112,4 +116,63 @@ TEST(ChoosePiece, SkipsPiecesInCaseAndOtherKinds)
   EXPECT_EQ(tukamukai::choose_piece(detected, 'L', frame, 4, 4, 0.01), 3u);  // L_1（名前の順）
   EXPECT_EQ(tukamukai::choose_piece(detected, 'S', frame, 4, 4, 0.01), 1u);
   EXPECT_FALSE(tukamukai::choose_piece(detected, 'I', frame, 4, 4, 0.01).has_value());
+}
+
+// ソルバーの置き方を base_link のピースにして、少しずらしても元のマスに戻るか（player_prefill）
+TEST(SnapToCase, RecoversPlacementInRotatedCase)
+{
+  const tukamukai::CaseFrame frame{0.14, -0.08, 0.0, 0.3, 0.020};
+  for (const char kind : tukamukai::kKinds) {
+    for (const auto & [rotation, shape] : tukamukai::orientations(kind)) {
+      tukamukai::Placement p{kind, rotation, {}};
+      for (size_t k = 0; k < shape.size(); ++k) {
+        p.cells[k] = {shape[k].row + 2, shape[k].col + 3};
+      }
+      const auto at = tukamukai::placement_in_robot(p, frame);
+      // 4 mm ずらし、10° 回し、形が同じに戻る分（O は 90°、I・S・Z は 180°）も回す
+      const double extra = tukamukai::piece_symmetry_deg(kind) < 360.0 ?
+        tukamukai::piece_symmetry_deg(kind) * M_PI / 180.0 : 0.0;
+      const tukamukai::DetectedPiece d{
+        kind, at.x + 0.004, at.y - 0.002, at.yaw + extra + 10.0 * M_PI / 180.0, "piece"};
+      const auto snapped = tukamukai::snap_to_case(d, frame, 8, 8);
+      ASSERT_TRUE(snapped.has_value()) << kind << " " << rotation;
+      auto a = snapped->cells;
+      auto b = p.cells;
+      std::sort(a.begin(), a.end());
+      std::sort(b.begin(), b.end());
+      EXPECT_EQ(a, b) << kind << " " << rotation;
+    }
+  }
+}
+
+TEST(SnapToCase, RejectsOffGridAndOutside)
+{
+  const tukamukai::CaseFrame frame{0.14, -0.08, 0.0, 0.0, 0.020};
+  // O の取っ手はマスの角。半マスずれるとマスの中心になり、どの置き方にも合わない
+  EXPECT_FALSE(tukamukai::snap_to_case({'O', 0.14 + 0.03, -0.08 + 0.03, 0.0, "o"}, frame, 8, 8));
+  EXPECT_TRUE(tukamukai::snap_to_case({'O', 0.14 + 0.04, -0.08 + 0.04, 0.0, "o"}, frame, 8, 8));
+  // 45° 回っていたら合わない
+  EXPECT_FALSE(
+    tukamukai::snap_to_case({'O', 0.14 + 0.04, -0.08 + 0.04, M_PI / 4, "o"}, frame, 8, 8));
+  // I を横向きにケースの端に置くと、はみ出す
+  EXPECT_FALSE(tukamukai::snap_to_case({'I', 0.14 + 0.01, -0.08, M_PI / 2, "i"}, frame, 8, 8));
+}
+
+TEST(PlacedInCase, IgnoresTrayAndFindsOverlap)
+{
+  const tukamukai::CaseFrame frame{0.14, -0.08, 0.0, 0.0, 0.020};
+  std::string error;
+  const std::vector<tukamukai::DetectedPiece> detected{
+    {'O', 0.14 + 0.04, -0.08 + 0.04, 0.0, "piece_O_0"},
+    {'O', 0.40, 0.10, 0.0, "piece_O_1"},  // 置き場（ケースの外）
+  };
+  const auto placed = tukamukai::placed_in_case(detected, frame, 8, 8, 0.01, error);
+  ASSERT_TRUE(placed.has_value()) << error;
+  ASSERT_EQ(placed->size(), 1u);
+  EXPECT_EQ(placed->front().kind, 'O');
+
+  auto overlapping = detected;
+  overlapping.push_back({'O', 0.14 + 0.06, -0.08 + 0.04, 0.0, "piece_O_2"});
+  EXPECT_FALSE(tukamukai::placed_in_case(overlapping, frame, 8, 8, 0.01, error).has_value());
+  EXPECT_NE(error.find("overlaps"), std::string::npos);
 }

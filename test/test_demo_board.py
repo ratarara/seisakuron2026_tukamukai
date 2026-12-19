@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 from demo_board import (  # noqa: E402, I100
-    load_font, parse_plan, render, status_text, stop_reason)
+    load_font, parse_plan, render, status_text, stop_reason, wait_reason)
 
 PLAN = {
     'rows': 4, 'cols': 4,
@@ -153,3 +153,61 @@ def test_render_stopped_with_reason(map_height):
     panel = image[:, 640:]
     red_text = (panel[:, :, 2] > 230) & (panel[:, :, 1] > 130) & (panel[:, :, 1] < 170)
     assert red_text[-200:].sum() > 50
+
+
+WAITING = {
+    'rows': 8, 'cols': 8, 'prefilled': 2, 'done': 2, 'current': -1, 'phase': 'waiting',
+    'pieces': [
+        {'kind': 'O', 'cells': [[0, 0], [0, 1], [1, 0], [1, 1]]},
+        {'kind': 'T', 'cells': [[3, 3], [3, 4], [3, 5], [4, 4]]},
+    ],
+}
+
+
+@pytest.mark.parametrize('wait, extra, expected', [
+    ('count', {'seen_count': 2, 'expected': 3}, 'ケースの中に 2 個あります（3 個置いてください）'),
+    ('unsolvable', {}, 'この置き方では、残りのピースで埋められません'),
+    ('not_on_grid', {}, 'マス目に合っていないピースがあります'),
+    ('overlap', {}, 'ピースが重なって見えます'),
+    ('too_many', {'kinds': 'O'}, 'O が持っている数より多く見えます'),
+    ('checking', {}, '解けます！ 確かめています'),
+])
+def test_wait_reason(wait, extra, expected):
+    plan = parse_plan(json.dumps(dict(WAITING, wait=wait, **extra)))
+    assert wait_reason(plan)[0] == expected
+    assert status_text(plan, True) == '置いたピースを読んでいます'
+
+
+@pytest.mark.parametrize('error, expected', [
+    ('[fill] player_prefill: could not start within 120 s: the pieces put by hand leave no '
+     'solution', '人が置いたピースのままでは、残りで埋められなかった'),
+    ('[fill] player_prefill: could not start within 120 s: pieces in the case could not be '
+     'read: O at (0.2, 0.1) is not on the grid;', 'マス目に合っていないピースがあった'),
+    ('[fill] player_prefill: could not start within 120 s: pieces in the case could not be '
+     'read: O at (0.2, 0.1) overlaps another piece;', 'ケースの中のピースが重なって見えた'),
+    ('[fill] player_prefill: could not start within 120 s: 2 pieces in the case '
+     '(player_prefill_count 3)', 'ケースの中のピースの数が違った'),
+])
+def test_stop_reason_player_prefill(error, expected):
+    assert stop_reason([error])[0] == expected
+    # 人が置いたピースだけで止まったら、何個目かではなく「始める前」
+    plan = parse_plan(json.dumps(dict(WAITING, phase='stopped', errors=[error])))
+    assert status_text(plan, True) == '始める前に止まりました'
+
+
+def test_render_waiting():
+    """ピースを読んでいる画面：大きさは変わらず、理由（黄色）が描かれる."""
+    plan = parse_plan(json.dumps(dict(WAITING, wait='unsolvable')))
+    camera = np.zeros((480, 640, 3), np.uint8)
+    image = render(plan, camera, height=480, panel_width=440)
+    assert image.shape[1] == 640 + 440
+
+    def yellow(img):
+        panel = img[:, 640:]
+        mask = (panel[:, :, 2] > 230) & (panel[:, :, 1] > 200) & (panel[:, :, 0] < 140)
+        return mask[-200:].sum()
+
+    # O のピース（黄色）も描かれるので、理由のない画面より黄色が多いことで確かめる
+    ready = render(parse_plan(json.dumps(dict(WAITING, phase='ready'))), camera, height=480,
+                   panel_width=440)
+    assert yellow(image) > yellow(ready) + 50

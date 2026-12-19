@@ -64,6 +64,11 @@ def parse_plan(text):
             'prefilled': int(plan.get('prefilled', 0)),
             # 止まったときの直近のエラーのログ（古い順）。stop_reason() で日本語にする
             'errors': [str(e) for e in plan.get('errors', [])],
+            # 人がケースに置いたピースを読んでいるとき（phase "waiting"、player_prefill）の理由と数
+            'wait': str(plan.get('wait', '')),
+            'seen_count': int(plan.get('seen_count', 0)),
+            'expected': int(plan.get('expected', 0)),
+            'kinds': str(plan.get('kinds', '')),
         }
     except (ValueError, KeyError, TypeError):
         return None
@@ -191,6 +196,16 @@ STOP_REASONS = [
      'ケースが見つからなかった', 'ケース全体が画像に写り、黒い円が見えるか確かめる'),
     (r'could not tell the case size',
      'ケースの大きさ（4×4 / 8×8）が分からなかった', 'ケース全体が画像に写っているか確かめる'),
+    (r'leave no solution',
+     '人が置いたピースのままでは、残りで埋められなかった', 'どれか 1 個を動かして、起動し直す'),
+    (r'not on the grid',
+     'マス目に合っていないピースがあった', 'マス目に合わせて置き直して、起動し直す'),
+    (r'overlaps another piece',
+     'ケースの中のピースが重なって見えた', 'マス目に合わせて置き直して、起動し直す'),
+    (r'pieces in the case \(player_prefill_count',
+     'ケースの中のピースの数が違った', '決めた数（player_prefill_count）だけ置いて、起動し直す'),
+    (r'in the case than we have',
+     'ケースの中に、持っている数より多い種類があった', '色の見分けを確かめて、起動し直す'),
     (r'could not move to the observation pose',
      'ピースを見る撮影姿勢に動けなかった', '腕のまわりに物がないか確かめる'),
     (r'no \w piece found outside the case',
@@ -302,6 +317,37 @@ def stop_reason(errors, japanese=True):
     return ('エラーで止まった' if japanese else last), '', last
 
 
+def panel_reason(plan, japanese=True):
+    """画面の下に出す理由：止まったとき（stop_reason）か、ピースを読んでいるとき（wait_reason）."""
+    if plan['phase'] == 'stopped':
+        return stop_reason(plan.get('errors'), japanese)
+    if plan['phase'] == 'waiting':
+        return wait_reason(plan, japanese)
+    return None
+
+
+def wait_reason(plan, japanese=True):
+    """人が置いたピースを読んでいるとき（phase "waiting"）の (理由, どうすればよいか, '')."""
+    wait = plan.get('wait', '')
+    seen, expected = plan.get('seen_count', 0), plan.get('expected', 0)
+    if not japanese:
+        return f'waiting: {wait}', '', ''
+    table = {
+        'no_case': ('ケースが見えません', 'ケース全体がカメラに写るように、手をどけてください'),
+        'not_on_grid': ('マス目に合っていないピースがあります', 'ピースをマス目にぴったり合わせて置いてください'),
+        'overlap': ('ピースが重なって見えます', 'ピースをマス目に合わせて置き直してください'),
+        'count': (f'ケースの中に {seen} 個あります（{expected} 個置いてください）',
+                  f'好きなピースを {expected} 個選んで、好きなマスに置いてください'),
+        'too_many': (f'{plan.get("kinds", "")} が持っている数より多く見えます',
+                     '色が見分けられているか確かめてください'),
+        'unsolvable': ('この置き方では、残りのピースで埋められません', 'どれか 1 個を動かしてください'),
+        'checking': ('解けます！ 確かめています', 'ピースに触らないでください'),
+        'ok': ('解けます！ 置き始めます', ''),
+    }
+    reason, hint = table.get(wait, ('ピースを読んでいます', ''))
+    return reason, hint, ''
+
+
 def wrap_text(draw, text, font, width):
     """幅 width [px] に収まるように text を行に分ける（日本語は 1 文字ずつ、英語は空白で）."""
     lines, line = [], ''
@@ -326,11 +372,17 @@ def status_text(plan, japanese):
     pre = plan.get('prefilled', 0)
     n, done, phase = len(plan['pieces']) - pre, plan['done'] - pre, plan['phase']
     extra = (f'（最初から {pre} 個）' if japanese else f' ({pre} pre-placed)') if pre else ''
+    if phase == 'waiting':
+        return ('置いたピースを読んでいます' if japanese
+                else 'reading the pieces put in the case')
     if phase == 'done':
         if pre:
             return (f'完成！ ロボットが {n} 個置きました{extra}' if japanese
                     else f'Done! the robot placed {n} pieces{extra}')
         return f'完成！ {n} 個とも置きました' if japanese else f'Done! all {n} pieces placed'
+    if phase == 'stopped' and n == 0 and pre:
+        # 人が置いたピースを読んでいるうちに止まった（player_prefill）
+        return '始める前に止まりました' if japanese else 'stopped before starting'
     if phase == 'stopped':
         k = plan['current'] + 1 - pre if plan['current'] >= 0 else done + 1
         return f'{k} 個目で止まりました' if japanese else f'stopped at piece {k}'
@@ -441,17 +493,25 @@ def render(plan, camera_bgr=None, height=480, panel_width=440, blink=True, seen=
               font=text_font, fill=SUBTEXT)
     if plan is not None:
         size_text = f'{plan["rows"]}×{plan["cols"]}'
-        draw.text((x, 44), f'{size_text} を {len(plan["pieces"])} 個で埋める' if japanese
-                  else f'fill {size_text} with {len(plan["pieces"])} pieces',
-                  font=title_font, fill=TEXT)
-        reason = stop_reason(plan.get('errors'), japanese) if plan['phase'] == 'stopped' \
-            else None
+        before_start = plan['phase'] == 'waiting' or (
+            plan['prefilled'] and plan['prefilled'] == len(plan['pieces']))
+        if before_start:
+            title = (f'{size_text}：人が置いたピース {len(plan["pieces"])} 個' if japanese
+                     else f'{size_text}: {len(plan["pieces"])} pieces put by hand')
+        else:
+            title = (f'{size_text} を {len(plan["pieces"])} 個で埋める' if japanese
+                     else f'fill {size_text} with {len(plan["pieces"])} pieces')
+        draw.text((x, 44), title, font=title_font, fill=TEXT)
+        reason = panel_reason(plan, japanese)
         board = min(panel_width - 40, height - 190 - (110 if reason else 0))
         draw_board(draw, plan, x, 92, board, number_font, blink)
         # 置く順番の一覧（色の四角と種類）
         y = 92 + board + 16
-        draw.text((x, y), '置く順番' if japanese else 'order', font=text_font, fill=SUBTEXT)
-        cx = x + (100 if japanese else 70)
+        waiting = before_start
+        label = ('置いたピース' if waiting else '置く順番') if japanese else \
+            ('put by hand' if waiting else 'order')
+        draw.text((x, y), label, font=text_font, fill=SUBTEXT)
+        cx = x + int(draw.textlength(label, font=text_font)) + 16
         n = len(plan['pieces'])
         step = min(28, (out.width - 20 - cx) // max(1, n))  # 全部が 1 行に入る間隔
         chip = max(8, step - 4)
@@ -467,7 +527,10 @@ def render(plan, camera_bgr=None, height=480, panel_width=440, blink=True, seen=
     status = status_text(plan, japanese)
     phase = plan['phase'] if plan else ''
     color = (120, 230, 120) if phase == 'done' else (255, 110, 110) if phase == 'stopped' else TEXT
-    reason = stop_reason(plan.get('errors'), japanese) if phase == 'stopped' else None
+    reason = panel_reason(plan, japanese) if plan else None
+    # 待っている理由は黄色（解けるときは緑）、止まった理由は赤
+    why_color = (255, 150, 150) if phase == 'stopped' else (120, 230, 120) \
+        if plan and plan.get('wait') in ('checking', 'ok') else (255, 220, 110)
     y_status = height - 46
     if reason:
         # 止まった理由：理由（赤）、どうすればよいか、元のログ（英語、小さく）を下から積む
@@ -484,8 +547,8 @@ def render(plan, camera_bgr=None, height=480, panel_width=440, blink=True, seen=
             draw.text((x, y + 26 * i), line, font=text_font, fill=TEXT)
         y -= 26 * len(why)
         for i, line in enumerate(why):
-            draw.text((x, y + 26 * i), line, font=text_font, fill=(255, 150, 150))
+            draw.text((x, y + 26 * i), line, font=text_font, fill=why_color)
         y_status = y - 36
-    draw.text((x, y_status), status, font=title_font if len(status) < 18 else text_font,
-              fill=color)
+    fits = draw.textlength(status, font=title_font) <= panel_width - 30
+    draw.text((x, y_status), status, font=title_font if fits else text_font, fill=color)
     return np.asarray(out)[:, :, ::-1].copy()
