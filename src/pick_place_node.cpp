@@ -23,6 +23,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdarg>
+#include <cstring>
+#include <deque>
 #include <future>
 #include <fstream>
 #include <iostream>
@@ -45,6 +48,7 @@
 #include "moveit/robot_state/robot_state.hpp"
 #include "moveit/utils/moveit_error_code.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "rcutils/logging.h"
 #include "std_msgs/msg/string.hpp"
 #include "tf2/utils.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
@@ -1468,12 +1472,88 @@ bool run_pick_move(
 // ソルバーの答えから置く位置・向きを計算する（board_geometry）。
 // 途中で届かないと分かるとピースを持ったまま止まるので、動き出す前に全部のピースの手の向きを
 // 確かめる。手首が 1 回も回らない組み合わせなら、動かさずに false を返す
+// 途中で止まったときに、デモの画面へ理由を出すため、このプログラムの中で出たエラーのログ
+// （MoveIt のものも含む）と、関節で動く経路の探し直しの失敗（[move] の警告）を、直近の数行だけ
+// 覚えておく（2026-12-19）。rclcpp のログの出力先の手前に挟む
+namespace error_log
+{
+struct Line
+{
+  double time;
+  std::string text;
+};
+std::mutex mutex;
+std::deque<Line> lines;
+rcutils_logging_output_handler_t previous = nullptr;
+
+void handler(
+  const rcutils_log_location_t * location, int severity, const char * name,
+  rcutils_time_point_value_t timestamp, const char * format, va_list * args)
+{
+  // どの動きで失敗したか（[pick_move] ... : FAILED、INFO）も拾う
+  const bool move_warn = severity == RCUTILS_LOG_SEVERITY_WARN &&
+    std::strncmp(format, "[move]", 6) == 0;
+  const bool step_info = severity == RCUTILS_LOG_SEVERITY_INFO &&
+    std::strncmp(format, "[pick_move] %s : %s", 19) == 0;
+  if (severity >= RCUTILS_LOG_SEVERITY_ERROR || move_warn || step_info) {
+    char buf[400];
+    va_list copy;
+    va_copy(copy, *args);
+    std::vsnprintf(buf, sizeof(buf), format, copy);
+    va_end(copy);
+    const size_t len = std::strlen(buf);
+    if (step_info && (len < 6 || std::strcmp(buf + len - 6, "FAILED") != 0)) {
+      if (previous) {previous(location, severity, name, timestamp, format, args);}
+      return;
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    lines.push_back({static_cast<double>(timestamp) * 1e-9, buf});
+    while (lines.size() > 8) {lines.pop_front();}
+  }
+  if (previous) {previous(location, severity, name, timestamp, format, args);}
+}
+
+// rclcpp::init のあとに呼ぶ
+void install()
+{
+  previous = rcutils_logging_get_output_handler();
+  rcutils_logging_set_output_handler(handler);
+}
+
+// 直近 within_sec 秒のログを、古い順に JSON の文字列の配列にする
+std::string recent_json(const double within_sec = 60.0)
+{
+  std::lock_guard<std::mutex> lock(mutex);
+  const double now = lines.empty() ? 0.0 : lines.back().time;
+  std::string out = "[";
+  bool first = true;
+  for (const auto & l : lines) {
+    if (now - l.time > within_sec) {continue;}
+    std::string e;
+    for (const char ch : l.text) {
+      if (ch == '"' || ch == '\\') {
+        e += '\\';
+        e += ch;
+      } else if (static_cast<unsigned char>(ch) < 0x20) {
+        e += ' ';
+      } else {
+        e += ch;
+      }
+    }
+    out += std::string(first ? "" : ", ") + "\"" + e + "\"";
+    first = false;
+  }
+  return out + "]";
+}
+}  // namespace error_log
+
 // fill_4x4 の解と進み具合を、トピック /tukamukai/plan（std_msgs/String、JSON）に出す（#35）。
 // デモの画面（demo_view.py）が、これを読んで解の盤面と今何個目かを描く。
 // 後から起動した画面にも届くよう、最後の 1 つを残す（transient_local）。
 // {"rows": 4, "cols": 4, "pieces": [{"kind": "L", "cells": [[1, 0], ...]}, ...],
 //  "current": 今運んでいる番号（0 から。なければ -1）, "done": 置いた数,
-//  "phase": "ready" / "working" / "done" / "stopped"}
+//  "phase": "ready" / "working" / "done" / "stopped",
+//  "errors": ["...", ...]}（stopped のときだけ。直近のエラーのログ、古い順）
 class PlanReporter
 {
 public:
@@ -1536,7 +1616,7 @@ private:
 public:
   // 何も start していなければ何もしない（fill_4x4 以外のモード）。current・done はロボットが
   // 置くピースの中での番号・数（先に置いたピースの分は、ここで足す）
-  void update(int current, int done, const std::string & phase)
+  void update(int current, int done, const std::string & phase, const std::string & extra = "")
   {
     current_ = current;
     done_ = done;
@@ -1545,12 +1625,13 @@ public:
     msg.data = "{" + pieces_ + ", \"current\": " +
       std::to_string(current < 0 ? -1 : current + offset_) + ", \"done\": " +
       std::to_string(done + offset_) + ", \"prefilled\": " + std::to_string(offset_) +
-      ", \"phase\": \"" + phase + "\"}";
+      ", \"phase\": \"" + phase + "\"" + extra + "}";
     pub_->publish(msg);
   }
 
   // 途中で止まったとき：最後に始めたピースのところで止まったことにする
-  void stopped() {update(current_, done_, "stopped");}
+  // 直近のエラーのログ（error_log）も "errors" に入れる。デモの画面が、理由を日本語にして出す
+  void stopped() {update(current_, done_, "stopped", ", \"errors\": " + error_log::recent_json());}
 
 private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_;
@@ -2501,6 +2582,7 @@ bool run_rotation_test(
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
+  error_log::install();
   rclcpp::NodeOptions node_options;
   node_options.automatically_declare_parameters_from_overrides(true);
   auto node = rclcpp::Node::make_shared("tukamukai_pick_place", node_options);
@@ -3168,7 +3250,11 @@ int main(int argc, char ** argv)
         run_fill_4x4(controller, logger, frame, *solution, *spots, piece_source == "tray", motion,
           case_cells);
     }
-    if (!ok) {plan_reporter().stopped();}
+    if (!ok) {
+      plan_reporter().stopped();
+      // 終了する前に、デモの画面に「止まった」と理由が届くよう少し待つ
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
     keep_gripper = true;
   } else if (keep_start) {
     ok = run_lift_place(controller, logger, lift_dz, lift_speed, gripper_open_deg);

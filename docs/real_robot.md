@@ -295,6 +295,7 @@ ros2 launch tukamukai pick_place.launch.py mode:=fill_4x4 piece_source:=tf step_
 **デモの画面**（`demo_view.py`、#35）：左に認識した画像（ピースとケースを描いたもの）、右にソルバーの解の盤面を並べた 1 枚の画像を `/demo_view/image` に出し、`rqt_image_view` で見せます。
 
 - 盤面はテトリスの色。置いたピースは濃く、今運んでいるピースは白い枠が点滅、まだのピースは色の縁と置く順番の番号だけ。止まったら赤い枠と「N 個目で止まりました」
+- **止まった理由も出す**（2026-12-19）：止まったときは「N 個目で止まりました」の下に、理由（赤）・どうすればよいか・元のログ（英語、小さく）を出す。例：「ピースの真上へ動けなかった：腕の動き方（経路）が見つからなかった → 腕のまわりに物がないか確かめる」。`pick_place_node` が、プログラムの中で出たエラーのログ（MoveIt のものも含む）・経路の探し直しの失敗（`[move]`）・どの動きで失敗したか（`[pick_move] ... : FAILED`）を直近 8 行覚えておき、止まったときに `/tukamukai/plan` の `"errors"` に入れる。日本語にする表は `src/demo_board.py` の `STOP_REASONS`・`STEP_FAILED`・`MOVE_ERRORS`（合わないときは「エラーで止まった」と元のログだけ出る）。解を出す前に止まったとき（起動時の設定の誤り、4×4 / 8×8 の自動判定の失敗など）は、画面は「解を待っています」のまま
 - 盤面の向きは、撮影姿勢 B のカメラ画像と同じ（上がロボット側、右がロボットの左）
 - `fill_4x4` が解と進み具合を `/tukamukai/plan`（`std_msgs/String`、JSON）に出し、それを読んで描く。決め打ちの置き場（`piece_source:=tray`）でも出るので、`ros2 run tukamukai demo_view.py` と `ros2 run rqt_image_view rqt_image_view /demo_view/image` を別に起動すれば、カメラなしでも盤面だけ見せられる
 - 全画面で見せるときは `rqt_image_view` のウィンドウを最大化するか、`ros2 run tukamukai demo_view.py --ros-args -p show_window:=true`
