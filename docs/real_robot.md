@@ -430,6 +430,16 @@ ros2 launch tukamukai demo_8x8.launch.py
 - 一巡のあと、見つからない種類があれば、覚えていない撮影姿勢 → 覚えている撮影姿勢の順に見直す（置きたい種類を覚えていて手首が届かないだけなら、見直さずに持ち替える）
 - `survey:=false` のときは撮影姿勢 A・A2（と `search:=true` なら左右の真横）を、必要になったときに見る
 
+#### 取り付け位置の左右差を調べる（`mount_check`）
+
+survey と同じ撮影姿勢でピースを認識し、取っ手の真上へ爪を下ろして位置のずれを確認します。既定では L40 と R50 を調べ、survey 座標と真上からの refine 座標をそれぞれ表示します。
+
+```bash
+ros2 launch tukamukai pick_place.launch.py mode:=mount_check check_poses:=L40\;R50 check_down_z:=0.15 check_refine:=true
+```
+
+爪と取っ手のずれを確認して xterm の窓で Enter を押すと、refine 側の座標にも下ろします。撮影後は 0.5 秒待ち、認識結果を最大 3 秒待ちます。真上撮影は `refine_z`（既定値 0.246 m）、向きは撮影姿勢 A と同じです。`[mount_check] survey (...) / refine (...) / diff ... mm` と実際の爪のずれを見比べます。左右のずれが同じならカメラの取り付け位置、右だけ違うなら右側の refine（真上撮影）を確認します。`check_kind:=L` で種類を絞れます。
+
 **ピースを覚える・入れ替える・持ち替える**（`remember_pieces`、初期値 true。2026-12-14）：置き場のピースはランダムに置いてよい。
 
 1. 撮影姿勢で見たピースの種類・位置・向きを、撮影姿勢（A・A2）ごとに覚える

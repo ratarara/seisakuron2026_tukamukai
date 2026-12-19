@@ -17,7 +17,7 @@ NODE_ARGS = {
     'mode': (
         'single', str,
         'home | single | corners | rotations | gripper | gripper_sweep | gripper_cycle | '
-        'hand_down | lower | lift_place | pick_move | fingertip_zero | fill_4x4',
+        'hand_down | mount_check | lower | lift_place | pick_move | fingertip_zero | fill_4x4',
     ),
     'speed_scale': ('0.3', float, 'speed scale 0.0-1.0 (0.3 on the real robot; 1.0 only on Mock)'),
     'step_by_step': ('false', bool, 'true: confirm each motion with Enter (opens xterm)'),
@@ -136,6 +136,10 @@ NODE_ARGS = {
         'fill_4x4 (camera): survey poses "x,y,yaw;..." [m, deg] (hand looking down)',
     ),
     'survey_z': ('0.33', float, 'fill_4x4 (camera): hand height [m] for the survey'),
+    'check_poses': ('L40;R50', str, 'mount_check: survey pose names to compare, separated by ;'),
+    'check_kind': ('', str, 'mount_check: only check this piece kind (I O T S Z J L)'),
+    'check_down_z': ('0.15', float, 'mount_check: hand height [m] when checking the handle'),
+    'check_refine': ('true', bool, 'mount_check: also compare the overhead refinement position'),
     'search': (
         'false', bool, 'fill_4x4 (camera): if the piece is not seen at A / A2, also look around '
         '(A and A2 turned about the base by search_angles_deg). The arm swings to the sides',
@@ -250,7 +254,7 @@ def generate_launch_description():
     use_keyboard = PythonExpression(
         [
             "'", LaunchConfiguration('step_by_step'), "' == 'true' or '",
-            LaunchConfiguration('mode'), "' in ('gripper_sweep', 'lower')",
+            LaunchConfiguration('mode'), "' in ('gripper_sweep', 'lower', 'mount_check')",
         ]
     )
 

@@ -50,7 +50,11 @@ def choose(context):
     actions.append(TimerAction(
         period=float(LaunchConfiguration('start_delay_sec').perform(context)),
         actions=[IncludeLaunchDescription(
-            launch_file(BOARDS[board][0]), launch_arguments=BOARDS[board][1].items())]))
+            launch_file(BOARDS[board][0]),
+            launch_arguments={
+                **BOARDS[board][1],
+                'refine_max_shift': LaunchConfiguration('refine_max_shift'),
+            }.items())]))
     return actions
 
 
@@ -68,5 +72,8 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'start_delay_sec', default_value='5.0',
             description='wait this long [s] for the camera before starting the demo'),
+        DeclareLaunchArgument(
+            'refine_max_shift', default_value='0.03',
+            description='maximum distance [m] to match a piece during refinement'),
         OpaqueFunction(function=choose),
     ])

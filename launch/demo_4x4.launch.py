@@ -68,6 +68,7 @@ FILL_ARGS = {
     'show_at_end': ('true', 'move to pose B at the end'),
     'observe_wait_sec': ('5.0', 'wait this long [s] for the next piece at pose A'),
     'refine_max_iter': ('1', 'look again from above the piece this many times (0 = off)'),
+    'refine_max_shift': ('0.03', 'maximum distance [m] to match a piece during refinement'),
     'refine_hand_yaw': ('observe', 'grasp = current grasp yaw, observe = observation yaw'),
     'refine_z': ('0.0', 'refinement hand height [m] (0 = pick_z + fill_lift_dz)'),
     'fill_lift_dz': ('0.08', 'height to lift above pick_z [m]'),

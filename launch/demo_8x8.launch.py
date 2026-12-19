@@ -54,6 +54,7 @@ DEFAULTS = {
     # ようにする（後ろは机がないので見ない）
     'survey': ('true', 'first look around (left side to right side) and remember every piece'),
     'refine_max_iter': ('1', 'look again from above the piece this many times'),
+    'refine_max_shift': ('0.03', 'maximum distance [m] to match a piece during refinement'),
     'refine_hand_yaw': ('observe', 'look again with the same hand yaw as pose A'),
     'refine_stop_on_fail': ('false', 'if not seen from above, grasp at the observed position'),
     'refine_z': ('0.246', 'hand height [m] when looking again from above'),
