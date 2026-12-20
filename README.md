@@ -8,13 +8,24 @@
 
 CRANE-X7 と RealSense を使って、机の上にばらまいたテトリミノ型のピースを認識・把持し、8×8マスのケースにぴったり詰めるパズルを解くロボットを作ります。
 
-1. カメラのキャリブレーションと、マーカーによるケース座標系の推定
-2. 色（HSV）と輪郭でピースの種類と位置・向きを認識
-3. ソルバーで枠を埋める配置を探索
-4. CRANE-X7 でピースを順につかみ、指定の位置・向きに置く
+1. ケースの黒い円の模様と枠の黒い 2 辺で、ケースの位置と向きを求める（同じ円でカメラの取り付け位置も校正する）
+2. 色（HSV）と形で、7 種類のピースの種類と位置・向きを認識する
+3. ソルバーで枠を埋める配置と、置く順番を求める
+4. CRANE-X7 でピースを順につかみ、指定の位置・向きに置く（つかむ前に真上から撮り直して位置を直す）
 
 - デモ動画：（最終発表後に追加）
-- 発表資料：[docs/](docs/)
+- 実機の記録：[docs/tests/](docs/tests/)
+
+### できたこと（2026-12-21 の最終発表の時点）
+
+| 目標 | 結果 | 記録 |
+|---|---|---|
+| 4×4 を 4 個（I・S・L・L）で埋める（中間発表） | 実機で、カメラありで 4 個とも入った（2026-12-07） | [docs/tests/2026-12-07_camera_4x4.md](docs/tests/2026-12-07_camera_4x4.md) |
+| 7 色・7 種類のピースを見分ける | 色と形で見分けられた | [docs/real_robot.md](docs/real_robot.md) |
+| 8×8 を 16 個で埋める（最終発表） | 実機で、カメラありで 16 個とも置けた（2026-12-19、約 8 分 10 秒。1 回）。つかむときのずれは残っている | [docs/tests/2026-12-19_real_8x8_all16.md](docs/tests/2026-12-19_real_8x8_all16.md) |
+| 人が好きな所に置いた 3 個から解く | 実機で読み取って解き、残り 13 個を置き終えた（1 回）。カメラで見つけたケースの位置が約 1 cm ずれ、大半がきれいに入らなかった | [docs/real_robot.md](docs/real_robot.md) の `player_prefill` |
+
+残っている課題：ケースの位置をカメラで見つけると約 1 cm ずれる。ほかのピースとの干渉や、置くときの衝撃で、ケースが少しずつずれる。
 
 ## メンバー
 
@@ -26,9 +37,6 @@ CRANE-X7 と RealSense を使って、机の上にばらまいたテトリミノ
 | キンジュンウ | [@s25c1032xl-cpu](https://github.com/s25c1032xl-cpu) | A：ハード＋ソフトウェアの動作確認（取っ手・ピース・ケースの設計と印刷、カメラのマウンタ、各プログラムのテストと記録） |
 
 担当ごとに作るものは [docs/software_design.md](docs/software_design.md) を見てください。
-
-第3週発表スライド
-https://1drv.ms/p/c/defd3ac60481f035/IQDv-8OQs5LNSY_jyDj-PakUAZ9MSdc8Zf3vTxB-pTJmBM8?e=rSWqOR
 
 ## 動作環境
 
@@ -116,24 +124,35 @@ RealSense を使えるときに rosbag で記録しておき、カメラなし�
 
 ## 使い方
 
-実機をつなぐときは、先に USB の設定が必要です（→ [docs/real_robot.md](docs/real_robot.md)）。
+実機をつなぐときは、先に USB の設定が必要です（→ [docs/real_robot.md](docs/real_robot.md)）。ケース・ピースの置き方、引数の意味、うまくいかないときの直し方も docs/real_robot.md にあります。
 
 ```bash
-# 実機の起動
+# ターミナル1：実機の起動（use_d435 は付けない。カメラは main.launch.py が起動する）
 ros2 launch crane_x7_examples demo.launch.py port_name:=/dev/ttyUSB0
 
-# 別ターミナルで本パッケージを起動
-ros2 launch tukamukai main.launch.py
+# ターミナル2：デモ（カメラ・認識・デモの画面・つかんで置く動きをまとめて起動）
+ros2 launch tukamukai main.launch.py board:=8x8   # 最終発表の 8×8（16 個）
+ros2 launch tukamukai main.launch.py board:=4x4   # 中間発表の 4×4（4 個）
+ros2 launch tukamukai main.launch.py board:=auto  # ケースを見て 4×4 か 8×8 かを決める
+```
 
-# ソルバーだけ試す（ロボット・カメラ不要）
+- `board` は必ず付ける（付けないと止まる）。カメラの型（D415 / D435）は自動で見分ける
+- デモの引数はそのまま付けて渡せる（例：`board:=8x8 carry_speed:=0.04`）
+- `player_prefill:=true`（8×8）：人が好きなピースを 3 個、ケースの好きなマスに置き、ロボットがそれを読んで残りを解いて置く
+- カメラを付け直したら、取り付け位置を校正する：`ros2 launch tukamukai camera_calib.launch.py`
+
+ロボット・カメラなしで試せるもの：
+
+```bash
+# ソルバーだけ試す
 ros2 run tukamukai solver_demo
 
-# ソルバーの解を RViz で立体のアニメーションにする（ロボット・カメラ不要。docs/simulation.md）
+# ソルバーの解を RViz で立体のアニメーションにする（docs/simulation.md）
 ros2 launch tukamukai solver_viz.launch.py              # 4×4
 ros2 launch tukamukai solver_viz.launch.py preset:=8x8  # 8×8
 ```
 
-<!-- launchファイル名・引数は実装に合わせて書き換える -->
+ロボットを Mock（`demo.launch.py use_mock_components:=true`）で起動すると、腕の動きだけを画面の上で確かめられます。
 
 ## ディレクトリ構成
 
@@ -147,26 +166,31 @@ seisakuron2026_tukamukai/
 ├── CMakeLists.txt         # ビルドの設定
 ├── .github/workflows/
 │   └── build_and_test.yml  # PR のたびにビルドとテストを自動で行う
-├── include/
-│   └── tukamukai/
-│       ├── solver.hpp     # ソルバーのヘッダ（使い方の説明つき）
-│       └── board_geometry.hpp  # マス → ケース座標 → ロボット座標の変換
+├── include/tukamukai/     # ヘッダ（ROS に依存しない処理。使い方の説明つき）
 ├── src/
-│   ├── solver.cpp         # ソルバーの実装
-│   ├── solver_demo.cpp    # ソルバーのデモ
-│   ├── board_geometry.cpp # 座標の変換の実装
-│   └── solver_viz.cpp     # ソルバーの解を RViz に表示するノード
+│   ├── pick_place_node.cpp  # 司令塔と動作：解いて、撮影姿勢で見て、つかんで置く
+│   ├── piece_tf_node.py   # 認識：ピースとケースを見つけて tf で出す
+│   ├── demo_view.py       # デモの画面
+│   ├── camera_calib.py    # カメラの取り付け位置の校正
+│   ├── solver.cpp         # ソルバー
+│   └── ...                # 座標の変換・置く順番・手の向きなど（下の表）
 ├── launch/
-│   ├── main.launch.py     # 全体の起動ファイル
-│   └── solver_viz.launch.py  # ソルバーの解の表示
+│   ├── main.launch.py     # デモの入口（board:=4x4 / 8x8 / auto）
+│   ├── demo_4x4.launch.py・demo_8x8.launch.py  # 4×4・8×8 のデモの設定
+│   ├── camera_d415.launch.py  # カメラ（D415 / D435）とその位置
+│   ├── camera_calib.launch.py # カメラの取り付け位置の校正
+│   ├── pick_place.launch.py   # 動作のノードだけ（試験用のモードもここから）
+│   └── solver_viz.launch.py   # ソルバーの解の表示
 ├── config/
-│   ├── solver_viz.rviz    # ソルバーの解を表示する RViz の設定（4×4）
-│   └── solver_viz_8x8.rviz  # 同じ（8×8。カメラを引いたもの）
-├── test/
-│   ├── test_solver.cpp    # ソルバーのテスト
-│   └── test_board_geometry.cpp  # 座標の変換のテスト
+│   ├── tray_8x8.yaml      # 8×8 のピースの置き場
+│   ├── observation_pose.yaml  # 撮影姿勢
+│   └── solver_viz*.rviz   # ソルバーの解を表示する RViz の設定
+├── test/                  # テスト（gtest・pytest）
 ├── docs/
-│   └── ros2_setup.md      # ROS 2 環境構築の手順
+│   ├── real_robot.md      # 実機の動かし方（デモの手順はここ）
+│   ├── tests/             # 実機の試験の記録
+│   ├── minutes/           # 議事録
+│   └── ...                # 環境構築・設計・調査メモなど
 ├── perception/            # 認識（RealSense・OpenCV）の試作の置き場（堀さん）
 │   ├── README.md          # 置き方と、本番のノードへの移し方
 │   ├── scripts/           # 試作のコード
@@ -192,6 +216,11 @@ seisakuron2026_tukamukai/
 | `LICENSE` | ライセンスの本文 | GNU General Public License v3.0。誰でも使う・改変する・配ることができる。ただし、改変したものを配るときは、ソースコードも公開し、同じ GPL-3.0 にする必要がある |
 | `docs/ros2_setup.md` | ROS 2 環境構築手順 | 何も入っていない Ubuntu 24.04 に ROS 2 Jazzy の開発環境を作る手順。新しいメンバーや PC の再インストール時に使う |
 | `docs/recognition_without_camera.md` | カメラなしで認識を作る手順 | RealSense で rosbag を記録し、その記録と写真で HSV のしきい値・輪郭・ロボットの座標への変換を作る。カメラを使える時間が限られているときに使う |
+| `docs/real_robot.md` | 実機の動かし方 | 実機の起動、4×4・8×8 のデモの手順と引数、ケースの見つけ方、カメラの校正、速さの設定、止まったときの直し方 |
+| `docs/software_design.md` | ソフトの設計 | ノードの分け方、担当、データの形式 |
+| `docs/tests/` | 実機の試験の記録 | 日付ごとに、条件と結果を表で残す |
+| `docs/troubleshooting.md` | つまずいたことと解決方法 | 環境構築・実機・カメラでつまずいたこと |
+| `docs/notes/`・`docs/minutes/` | 調査メモ・議事録 | 調べたことと、決めたこと（判断の理由も） |
 
 **ROS 2 パッケージの設定**（パッケージ名 `tukamukai`、C++ 用の ament_cmake）
 
@@ -214,8 +243,15 @@ seisakuron2026_tukamukai/
 | `include/tukamukai/board_geometry.hpp`・`src/board_geometry.cpp` | 座標の変換（#31） | ソルバーの配置（マスと回転角）を、ケース座標とロボット座標（`base_link`）の位置・向きに直す。ROS に依存しないライブラリ `tukamukai_geometry`。座標の決まりは docs/interfaces.md と同じ |
 | `src/solver_viz.cpp` | ソルバーの解の表示 | 解を RViz に立体で出し、ピースを順に運ぶアニメーションにする。`ros2 launch tukamukai solver_viz.launch.py` で起動。使い方は docs/simulation.md |
 | `src/solver_demo.cpp` | ソルバーのデモ | `ros2 run tukamukai solver_demo` で 8×8 の例を解いて表示する。ソルバーの動作確認用 |
-| `launch/main.launch.py` | 全体の起動ファイル | `ros2 launch tukamukai main.launch.py` で使う。認識・ソルバー・動作計画のノードができたらここに追加する（今は空）。launch ファイルは C++ のパッケージでも Python で書くのが ROS 2 の標準 |
-| `config/` | 設定ファイル置き場 | カメラのパラメータや HSV のしきい値などを YAML で置く予定。`.gitkeep` は空のフォルダを Git に残すための空ファイル |
+| `src/pick_place_node.cpp` | 司令塔と動作のノード | 解いて置く順番を決め、撮影姿勢でピースを見て覚え、つかんで置く（MoveIt）。手の位置・傾きの補正、経路の探し直し、止まった理由の記録もここ。`mode:=` で試験用の動きもできる |
+| `src/place_order.cpp` | 置く順番 | 角から詰め、両側をふさがれたすき間に入れる回数が少ない順に並べる |
+| `src/piece_assignment.cpp`・`src/grasp_yaw.cpp`・`src/tray_layout.cpp` | つかむピースと手の向き | 見つけたピースを解のどのピースにするか、人が置いたピースをマスに直す、手首が届く手の向き、置き場の割り当て |
+| `src/piece_tf_node.py`・`src/piece_detect.py`・`src/piece_angle.cpp` | 認識 | 色（HSV）と形でピースの種類・位置・向きを求め、tf `piece_<種類>_<番号>` で出す |
+| `src/case_dots.py`・`src/case_rim.py` | ケースの認識 | 黒い円の模様と枠の黒い 2 辺で、ケースの位置・向き・大きさ（4×4 / 8×8）を求め、tf `tukamukai_case` で出す |
+| `src/camera_calib.py`・`src/camera_calib_math.py` | カメラの校正 | ケースの黒い円を見て、カメラの取り付け位置（mount_x・mount_y・mount_z）を求める |
+| `src/demo_board.py`・`src/demo_view.py` | デモの画面 | 認識した画像、ソルバーの解、今何個目か、認識したピースの地図、止まった理由を 1 枚に並べる |
+| `launch/main.launch.py` | デモの入口 | `board:=4x4 / 8x8 / auto` で、カメラ・認識・デモの画面・動作をまとめて起動する。launch ファイルは C++ のパッケージでも Python で書くのが ROS 2 の標準 |
+| `config/` | 設定ファイル置き場 | 8×8 のピースの置き場（`tray_8x8.yaml`）、撮影姿勢、RViz の設定 |
 
 **ハード**
 
@@ -232,15 +268,9 @@ seisakuron2026_tukamukai/
 |---|---|---|
 | `test/test_board_geometry.cpp` | 座標の変換のテスト（gtest） | マスの中心の位置、回転角と yaw の符号、全種類・全部の向きでソルバーと同じマスに置かれるかを確かめる |
 | `test/test_solver.cpp` | ソルバーのテスト（gtest） | 8×8 が埋まるか、解けない組み合わせを正しく判定するか、鏡像を使っていないかなどを確かめる |
+| `test/test_place_order.cpp` ほか gtest | 動作まわりのテスト | 置く順番、手の向き、つかむピースの割り当て、置き場、平面の逆運動学、ピースの角度 |
+| `test/test_*.py`（pytest） | 認識・画面のテスト | ピースの検出、ケースの円と枠、カメラの校正の計算、デモの画面 |
 | （自動） | コードの書き方チェック | `package.xml` の `ament_lint_common` で、C++ の書式（uncrustify）、CMakeLists.txt、package.xml なども自動で検査される。C++ の書式は `ament_uncrustify --reformat <ファイル>` で自動で直せる |
-
-### 今後追加する予定のもの
-
-| 場所 | 中身 |
-|---|---|
-| `docs/notes/` | 調査メモ |
-| `docs/minutes/YYYY-MM-DD.md` | 議事録と決定事項（判断の理由も） |
-| `docs/troubleshooting.md` | つまずいたことと解決方法 |
 
 ## 進捗管理
 
@@ -250,8 +280,8 @@ Milestone は3回の発表に対応しています。
 | Milestone | 内容 | 日程 | リンク |
 |-----------|------|------|--------|
 | プラン発表 | 作るものの計画 | 2026年10月12日（月）第3週 | [発表資料](https://1drv.ms/p/c/defd3ac60481f035/IQDv-8OQs5LNSY_jyDj-PakUAZ9MSdc8Zf3vTxB-pTJmBM8?e=rSWqOR) |
-| 中間発表 | デモ付き | 2026年11月9日（月） | |
-| 最終発表 | デモ付き | 2026年12月21日（月） | |
+| 中間発表 | デモ付き（4×4） | 2026年11月9日（月） | |
+| 最終発表 | デモ付き（8×8） | 2026年12月21日（月） | |
 
 ## 開発ルール
 
@@ -269,6 +299,8 @@ Milestone は3回の発表に対応しています。
 - 本リポジトリは以下を利用しています。
   - [rt-net/crane_x7_ros](https://github.com/rt-net/crane_x7_ros)：Apache License 2.0
   - [rt-net/crane_x7_description](https://github.com/rt-net/crane_x7_description)：RT社の独自ライセンス（[LICENSE](https://github.com/rt-net/crane_x7_description/blob/HEAD/LICENSE)）。研究開発目的での使用は許諾されていますが、商業目的での使用には RT社への問い合わせが必要です
-- 先輩のコードを参考・流用した場合は、ここに元リポジトリとライセンスを記載する。
+- 参考にしたもの（コードはそのまま使わず、考え方を参考にした）
+  - バナナ班の `color_sorting.cpp`（[ymgchi/crane_x7_ros](https://github.com/ymgchi/crane_x7_ros) の humble ブランチ、Apache License 2.0）：ピースの真上へ動いてから撮り直し、近くから見た位置と角度でつかむ（[docs/tests/2026-11-16_refine_grasp.md](docs/tests/2026-11-16_refine_grasp.md)）
+  - `crane_x7_examples` の `color_detection`・`pick_and_place_tf`（rt-net/crane_x7_ros）：色でものを見つけて tf で出し、それを読んでつかむ流れ
 
 © 2026 つかむ会（比屋根佳歩、石川奈々美、堀円香、キンジュンウ）
