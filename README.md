@@ -269,6 +269,8 @@ Milestone は3回の発表に対応しています。
 - 本リポジトリは以下を利用しています。
   - [rt-net/crane_x7_ros](https://github.com/rt-net/crane_x7_ros)：Apache License 2.0
   - [rt-net/crane_x7_description](https://github.com/rt-net/crane_x7_description)：RT社の独自ライセンス（[LICENSE](https://github.com/rt-net/crane_x7_description/blob/HEAD/LICENSE)）。研究開発目的での使用は許諾されていますが、商業目的での使用には RT社への問い合わせが必要です
-- 先輩のコードを参考・流用した場合は、ここに元リポジトリとライセンスを記載する。
+- 以下を参考にしました。
+  - [ymgchi/crane_x7_ros](https://github.com/ymgchi/crane_x7_ros)（バナナ班、humble ブランチの `color_sorting.cpp`）：Apache License 2.0。ピースの真上へ動いてから撮り直し、その位置でつかむという考え方を参考にしました（コードは使っていません。[記録](docs/tests/2026-11-16_refine_grasp.md)）
+- ほかにコードを参考・流用した場合は、ここに元リポジトリとライセンスを記載する。
 
 © 2026 つかむ会（比屋根佳歩、石川奈々美、堀円香、キンジュンウ）
