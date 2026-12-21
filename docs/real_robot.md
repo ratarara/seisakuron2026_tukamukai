@@ -2,6 +2,8 @@
 
 CRANE-X7 本体を PC につないで動かす手順です。2026-10-19 にこの手順で、カメラなしのサンプル5つ（`gripper_control`・`pose_groupstate`・`joint_values`・`cartesian_path`・`pick_and_place`）が実機で動くことを確かめました。
 
+**初めて実機を触る人は、先に [real_robot_tips.md](real_robot_tips.md)（注意点とエラーの直し方、手順つき）を読んでください。**
+
 RViz の操作やサンプルの中身はシミュレーションと同じです（→ [simulation.md](simulation.md)）。シミュレーションとの違いは、**USB の設定が毎回いる**ことと、**サンプルに `use_sim_time:=true` を付けない**ことです。
 
 ## 0. 始める前に（最初の1回だけ）
