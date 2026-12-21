@@ -333,7 +333,7 @@ ros2 launch tukamukai demo_4x4.launch.py
 | `speed_scale` | 0.3 | 速さ |
 | `view` | true | 確認用の画像を出す |
 | `observe_x` `observe_y` `observe_z` | 0.24, 0.17, 0.30 | 撮影姿勢 A のハンドの位置 [m]。2026-11-16 に x を 0.29 → 0.24 に変えた（届く範囲を写すため） |
-| `show_x` `show_y` `show_z` `show_at_end` | 0.31, 0.02, 0.30, true | 撮影姿勢 B と、最後に B へ動くか |
+| `show_x` `show_y` `show_z` `show_at_end` | 0.285, 0.02, 0.30, true | 撮影姿勢 B（始めにケースを見つける・最後に見せる）と、最後に B へ動くか。2026-12-19 に 0.31 から手前へ（D435 で 4×4 のケースの手前の辺が画像の端に近かったため。Mock の tf で計算した写る範囲：D435 は x 0.18〜0.37・y −0.13〜0.12、D415 は x 0.15〜0.34・y −0.13〜0.14） |
 | `observe_wait_sec` | 5.0 | 撮影姿勢 A で、次のピースが見つかるまで待つ時間 [s] |
 | `observe2` | false | true にすると、撮影姿勢 A（左の置き場）で次のピースが見つからなければ、撮影姿勢 A2（右の置き場）に移って探す |
 | `observe2_x` `observe2_y` `observe2_z` | 0.30, −0.17, 0.30 | 撮影姿勢 A2 のハンドの位置 [m]（A を左右反転。手の向きは A と同じ −90°、Mock で届くことを確認） |
@@ -343,7 +343,7 @@ ros2 launch tukamukai demo_4x4.launch.py
 | `plane_z` | 0.005 | ピースの上面の高さ [m] |
 | `lift_speed` `carry_speed` | 0.02, 0（= `lift_speed`） | まっすぐ動かす速さ [m/s]：ピースの近く・離れたところ（上の「速さについて」） |
 | `case_x` `case_y` `case_yaw_deg` | 0.22, -0.04, 0 | ケースの角の位置と向き |
-| `case_source` | fixed | camera にすると、始めにカメラでケースを見つけ、その位置に置く（下） |
+| `case_source` | camera | 始めにカメラでケースを見つけ、その位置に置く（下）。fixed なら `case_x` `case_y` の位置（2026-12-19 に初期値を fixed から camera に変更） |
 | `case_cells` `case_mark_z` | 4, 0.010 | ケースのマスの数、黒い円の面の高さ [m]（認識のノードに渡す） |
 | `place_order` | walls_first | 置く順番（上の「4×4 を敷き詰める」）。`solver` でソルバーの出した順 |
 
@@ -356,12 +356,12 @@ ros2 launch tukamukai demo_4x4.launch.py
 ケースのマスには、すり鉢の底に黒い円が 1 マスおき（市松の並び）に塗ってあります（4×4・8×8 とも。円の大きさはケースごとに違う）。認識のノードが、この円の並びからケースの位置と向きを求めて、tf `tukamukai_case` を出します。
 
 ```bash
-ros2 launch tukamukai demo_4x4.launch.py case_source:=camera
+ros2 launch tukamukai demo_4x4.launch.py        # 4×4・8×8 とも初期値で camera（2026-12-19 から）
 ```
 
 1. 始めに **撮影姿勢 B** へ動き、止まってから撮った画像の `tukamukai_case` を待つ（`observe_wait_sec` まで）
 2. 見つかったら `[fill] case found: corner (x, y) yaw ...`（カッコ内は決め打ちの値）と出て、その位置を置く場所の基準にする
-3. 見つからなければ止まる。`case_source:=fixed`（初期値）なら、今までどおり `case_x` `case_y` を使う
+3. 見つからなければ止まる。`case_source:=fixed` なら、今までどおり `case_x` `case_y` を使う
 
 - **ケースは空にしておく。** ピースを置くと円が隠れるので、始めに 1 回だけ見る
 - 確認用の画像に、円（使った円は緑、使わなかった円は赤）、マスの格子（ピンク）、`case (x, y) 向き dots 使った数/円の数 rms ずれ` が描かれる。格子がすり鉢にそろっていれば OK
