@@ -27,17 +27,6 @@ CRANE-X7 と RealSense を使って、机の上にばらまいたテトリミノ
 
 残っている課題：ケースの位置をカメラで見つけると約 1 cm ずれる。ほかのピースとの干渉や、置くときの衝撃で、ケースが少しずつずれる。
 
-## メンバー
-
-| 名前 | GitHub | 担当 |
-|------|--------|------|
-| 比屋根佳歩 | [@ratarara](https://github.com/ratarara) | D：司令塔・統合（ソルバー、ノード間のデータ形式、全体をつなぐ） |
-| 石川奈々美 | [@73lkj](https://github.com/73lkj) | C：動作（MoveIt でつかんで置く、撮影姿勢への移動） |
-| 堀円香 | [@s25c1099](https://github.com/s25c1099) | B：認識（RealSense と OpenCV でピースとケースの位置を求める） |
-| キンジュンウ | [@s25c1032xl-cpu](https://github.com/s25c1032xl-cpu) | A：ハード＋ソフトウェアの動作確認（取っ手・ピース・ケースの設計と印刷、カメラのマウンタ、各プログラムのテストと記録） |
-
-担当ごとに作るものは [docs/software_design.md](docs/software_design.md) を見てください。
-
 ## 動作環境
 
 - Ubuntu 24.04 LTS
@@ -287,10 +276,7 @@ Milestone は3回の発表に対応しています。
 
 - `main` には直接pushせず、作業ごとにブランチを切って Pull Request でマージする
   - GitHub のブラウザでファイルを編集・追加するときも同じです。「Commit changes」で **「Create a new branch for this commit and start a pull request」** を選んでください（「Commit directly to the main branch」は選ばない）
-  - このリポジトリは非公開・無料プランのため、main への直接の書き込みを GitHub の設定で禁止できません。各自で気をつけてください
 - ブランチ名は `feature/<内容>`（例：`feature/block-detection`）
-- 作業を始めるときは対応する Issue に自分を Assign する
-- 詰まったら Issue にコメントして早めに相談する
 
 ## ライセンス・謝辞
 
@@ -299,7 +285,7 @@ Milestone は3回の発表に対応しています。
 - 本リポジトリは以下を利用しています。
   - [rt-net/crane_x7_ros](https://github.com/rt-net/crane_x7_ros)：Apache License 2.0
   - [rt-net/crane_x7_description](https://github.com/rt-net/crane_x7_description)：RT社の独自ライセンス（[LICENSE](https://github.com/rt-net/crane_x7_description/blob/HEAD/LICENSE)）。研究開発目的での使用は許諾されていますが、商業目的での使用には RT社への問い合わせが必要です
-- 参考にしたもの（コードはそのまま使わず、考え方を参考にした）
+- 参考にしたもの
   - バナナ班の `color_sorting.cpp`（[ymgchi/crane_x7_ros](https://github.com/ymgchi/crane_x7_ros) の humble ブランチ、Apache License 2.0）：ピースの真上へ動いてから撮り直し、近くから見た位置と角度でつかむ（[docs/tests/2026-11-16_refine_grasp.md](docs/tests/2026-11-16_refine_grasp.md)）
   - `crane_x7_examples` の `color_detection`・`pick_and_place_tf`（rt-net/crane_x7_ros）：色でものを見つけて tf で出し、それを読んでつかむ流れ
 
