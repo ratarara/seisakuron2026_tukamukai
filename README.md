@@ -280,7 +280,7 @@ Milestone は3回の発表に対応しています。
 
 ## ライセンス・謝辞
 
-- 本リポジトリは [GNU General Public License v3.0](LICENSE)（GPL-3.0-or-later）で公開しています。後輩やほかのチームも、ライセンスに従って自由に使ってかまいません。改変したものを配るときは、ソースコードを公開し、同じライセンスにしてください
+- 本リポジトリは [GNU General Public License v3.0](LICENSE)（GPL-3.0-or-later）で公開しています。改変したものを配るときは、ソースコードを公開し、同じライセンスにしてください
 - Copyright (C) 2026 つかむ会（比屋根佳歩、石川奈々美、堀円香、キンジュンウ）
 - 本リポジトリは以下を利用しています。
   - [rt-net/crane_x7_ros](https://github.com/rt-net/crane_x7_ros)：Apache License 2.0
