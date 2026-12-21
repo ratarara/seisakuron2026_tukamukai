@@ -281,7 +281,7 @@ Milestone は3回の発表に対応しています。
 ## ライセンス・謝辞
 
 - 本リポジトリは [GNU General Public License v3.0](LICENSE)（GPL-3.0-or-later）で公開しています。改変したものを配るときは、ソースコードを公開し、同じライセンスにしてください
-- Copyright (C) 2026 つかむ会（比屋根佳歩、石川奈々美、堀円香、キンジュンウ）
+- Copyright (C) 2026 つかむ会（比屋根佳歩、石川奈々美、堀円香、キジュンウ）
 - 本リポジトリは以下を利用しています。
   - [rt-net/crane_x7_ros](https://github.com/rt-net/crane_x7_ros)：Apache License 2.0
   - [rt-net/crane_x7_description](https://github.com/rt-net/crane_x7_description)：RT社の独自ライセンス（[LICENSE](https://github.com/rt-net/crane_x7_description/blob/HEAD/LICENSE)）。研究開発目的での使用は許諾されていますが、商業目的での使用には RT社への問い合わせが必要です
@@ -289,4 +289,4 @@ Milestone は3回の発表に対応しています。
   - バナナ班の `color_sorting.cpp`（[ymgchi/crane_x7_ros](https://github.com/ymgchi/crane_x7_ros) の humble ブランチ、Apache License 2.0）：ピースの真上へ動いてから撮り直し、近くから見た位置と角度でつかむ（[docs/tests/2026-11-16_refine_grasp.md](docs/tests/2026-11-16_refine_grasp.md)）
   - `crane_x7_examples` の `color_detection`・`pick_and_place_tf`（rt-net/crane_x7_ros）：色でものを見つけて tf で出し、それを読んでつかむ流れ
 
-© 2026 つかむ会（比屋根佳歩、石川奈々美、堀円香、キンジュンウ）
+© 2026 つかむ会（比屋根佳歩、石川奈々美、堀円香、キジュンウ）
