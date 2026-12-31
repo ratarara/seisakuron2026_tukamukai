@@ -16,17 +16,6 @@ CRANE-X7 と RealSense を使って、机の上にばらまいたテトリミノ
 - デモ動画：（最終発表後に追加）
 - 実機の記録：[docs/tests/](docs/tests/)
 
-### できたこと（2026-12-21 の最終発表の時点）
-
-| 目標 | 結果 | 記録 |
-|---|---|---|
-| 4×4 を 4 個（I・S・L・L）で埋める（中間発表） | 実機で、カメラありで 4 個とも入った（2026-12-07） | [docs/tests/2026-12-07_camera_4x4.md](docs/tests/2026-12-07_camera_4x4.md) |
-| 7 色・7 種類のピースを見分ける | 色と形で見分けられた | [docs/real_robot.md](docs/real_robot.md) |
-| 8×8 を 16 個で埋める（最終発表） | 実機で、カメラありで 16 個とも置けた（2026-12-19、約 8 分 10 秒。1 回）。つかむときのずれは残っている | [docs/tests/2026-12-19_real_8x8_all16.md](docs/tests/2026-12-19_real_8x8_all16.md) |
-| 人が好きな所に置いた 3 個から解く | 実機で読み取って解き、残り 13 個を置き終えた（1 回）。カメラで見つけたケースの位置が約 1 cm ずれ、大半がきれいに入らなかった | [docs/real_robot.md](docs/real_robot.md) の `player_prefill` |
-
-残っている課題：ケースの位置をカメラで見つけると約 1 cm ずれる。ほかのピースとの干渉や、置くときの衝撃で、ケースが少しずつずれる。
-
 ## 動作環境
 
 - Ubuntu 24.04 LTS
@@ -179,6 +168,7 @@ seisakuron2026_tukamukai/
 │   ├── real_robot.md      # 実機の動かし方（デモの手順はここ）
 │   ├── tests/             # 実機の試験の記録
 │   ├── minutes/           # 議事録
+│   ├── development.md     # 進捗管理・開発ルール
 │   └── ...                # 環境構築・設計・調査メモなど
 ├── perception/            # 認識（RealSense・OpenCV）の試作の置き場（堀さん）
 │   ├── README.md          # 置き方と、本番のノードへの移し方
@@ -260,23 +250,6 @@ seisakuron2026_tukamukai/
 | `test/test_place_order.cpp` ほか gtest | 動作まわりのテスト | 置く順番、手の向き、つかむピースの割り当て、置き場、平面の逆運動学、ピースの角度 |
 | `test/test_*.py`（pytest） | 認識・画面のテスト | ピースの検出、ケースの円と枠、カメラの校正の計算、デモの画面 |
 | （自動） | コードの書き方チェック | `package.xml` の `ament_lint_common` で、C++ の書式（uncrustify）、CMakeLists.txt、package.xml なども自動で検査される。C++ の書式は `ament_uncrustify --reformat <ファイル>` で自動で直せる |
-
-## 進捗管理
-
-進捗は [Issues](../../issues) と [Projects](../../projects) で管理します。
-Milestone は3回の発表に対応しています。
-
-| Milestone | 内容 | 日程 | リンク |
-|-----------|------|------|--------|
-| プラン発表 | 作るものの計画 | 2026年10月12日（月）第3週 | [発表資料](https://1drv.ms/p/c/defd3ac60481f035/IQDv-8OQs5LNSY_jyDj-PakUAZ9MSdc8Zf3vTxB-pTJmBM8?e=rSWqOR) |
-| 中間発表 | デモ付き（4×4） | 2026年11月9日（月） | |
-| 最終発表 | デモ付き（8×8） | 2026年12月21日（月） | |
-
-## 開発ルール
-
-- `main` には直接pushせず、作業ごとにブランチを切って Pull Request でマージする
-  - GitHub のブラウザでファイルを編集・追加するときも同じです。「Commit changes」で **「Create a new branch for this commit and start a pull request」** を選んでください（「Commit directly to the main branch」は選ばない）
-- ブランチ名は `feature/<内容>`（例：`feature/block-detection`）
 
 ## ライセンス・謝辞
 
