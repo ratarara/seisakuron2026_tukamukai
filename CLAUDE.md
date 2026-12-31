@@ -91,7 +91,7 @@ colcon test --packages-select tukamukai && colcon test-result --verbose
 
 ## 開発ルール
 
-- ライセンスは **GPL-3.0-or-later**（`LICENSE`、2026-11-16 に Apache-2.0 から変更）。著作権者は「2026 つかむ会（比屋根佳歩、石川奈々美、堀円香、キンジュンウ）」
+- ライセンスは **GPL-3.0-or-later**（`LICENSE`、2026-11-16 に Apache-2.0 から変更）。著作権者は「2026 つかむ会（比屋根佳歩、石川奈々美、堀円香、キジュンウ）」
 - PR と main への push のたびに、GitHub Actions（`.github/workflows/build_and_test.yml`）が `ros:jazzy-ros-base` の上でビルドと `colcon test` を行う。crane_x7_* と realsense2_camera は rosdep で入らない・起動にしか使わないので飛ばしている。ビルドに新しい依存を足すときは、rosdep で入るか確かめる
 - `main` に直接 push しない。作業ごとに `feature/<内容>` ブランチを切って PR でマージ
 - PR の説明に `Closes #<Issue番号>` を書いて Issue と紐づける
