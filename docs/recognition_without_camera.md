@@ -229,5 +229,5 @@ ros2 launch crane_x7_description display.launch.py use_d435:=true
 ## 参考
 
 - お手本：`crane_x7_ros/crane_x7_examples/src/color_detection.cpp`（色の切り出し、深度からの位置、tf での出力）、`aruco_detection.cpp`（マーカーの位置と向き）
-- 担当と作るもの：[software_design.md](software_design.md) の「B：認識」
+- 今の認識の作り：[software_design.md](software_design.md) の「認識」
 - 関係する Issue：#21（HSV で切り出す）、#22（輪郭から種類・位置・角度）、#23（ロボットの座標に変換）

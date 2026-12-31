@@ -104,7 +104,7 @@ ros2 launch crane_x7_gazebo crane_x7_with_table.launch.py
 
 実機（CRANE-X7 本体）をつないで動かす手順は [docs/real_robot.md](docs/real_robot.md) にあります。
 
-ソフトの全体の設計と、担当ごとに作るものは [docs/software_design.md](docs/software_design.md) にあります。
+ソフトの全体の設計は [docs/software_design.md](docs/software_design.md) にあります。
 
 RealSense を使えるときに rosbag で記録しておき、カメラなしで認識を作る手順は [docs/recognition_without_camera.md](docs/recognition_without_camera.md) にあります。
 
