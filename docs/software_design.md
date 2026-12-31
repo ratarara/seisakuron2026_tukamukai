@@ -13,20 +13,7 @@
 
 ## 全体の構成
 
-```mermaid
-flowchart LR
-    cam["RealSense<br>realsense2_camera"]
-    rec["認識<br>piece_tf_node.py"]
-    main["司令塔と動作<br>pick_place_node<br>（ソルバーを含む）"]
-    arm["CRANE-X7<br>MoveIt"]
-    view["デモの画面<br>demo_view.py"]
-    cam -- "カラー画像・camera_info" --> rec
-    rec -- "tf：ピースとケースの位置・向き" --> main
-    main -- "動きの指令" --> arm
-    arm -- "tf：カメラの位置" --> rec
-    rec -- "ピースを描いた画像" --> view
-    main -- "解と進み具合" --> view
-```
+![システム構成図](images/system_diagram.png)
 
 | ノード | 役割 |
 |---|---|
