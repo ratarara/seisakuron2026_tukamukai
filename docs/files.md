@@ -10,7 +10,7 @@
 | `docs/ros2_setup.md` | ROS 2 環境構築手順 | 何も入っていない Ubuntu 24.04 に ROS 2 Jazzy の開発環境を作る手順。新しいメンバーや PC の再インストール時に使う |
 | `docs/recognition_without_camera.md` | カメラなしで認識を作る手順 | RealSense で rosbag を記録し、その記録と写真で HSV のしきい値・輪郭・ロボットの座標への変換を作る。カメラを使える時間が限られているときに使う |
 | `docs/real_robot.md` | 実機の動かし方 | 実機の起動、4×4・8×8 のデモの手順と引数、ケースの見つけ方、カメラの校正、速さの設定、止まったときの直し方 |
-| `docs/software_design.md` | ソフトの設計 | ノードの分け方、担当、データの形式 |
+| `docs/software_design.md` | ソフトの設計 | 今のノードの分け方、ノード間のやりとり、動く順番、最初の計画から変えたこと |
 | `docs/tests/` | 実機の試験の記録 | 日付ごとに、条件と結果を表で残す |
 | `docs/troubleshooting.md` | つまずいたことと解決方法 | 環境構築・実機・カメラでつまずいたこと |
 | `docs/notes/`・`docs/minutes/` | 調査メモ・議事録 | 調べたことと、決めたこと（判断の理由も） |
