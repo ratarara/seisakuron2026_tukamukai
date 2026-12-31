@@ -6,7 +6,7 @@
 
 ## 概要
 
-CRANE-X7 と RealSense を使って、机の上にばらまいたテトリミノ型のピースを認識・把持し、8×8マスのケースにぴったり詰めるパズルを解くロボットを作ります。
+CRANE-X7 と RealSense を使って、机の上にばらまいたテトリミノ型のピースを認識・把持し、8×8マスのケースにぴったり詰めるパズルを解くロボットを作りました。
 
 1. ケースの黒い円の模様と枠の黒い 2 辺で、ケースの位置と向きを求める（同じ円でカメラの取り付け位置も校正する）
 2. 色（HSV）と形で、7 種類のピースの種類と位置・向きを認識する
@@ -31,13 +31,11 @@ https://github.com/user-attachments/assets/7ecbc06a-d3e8-4dd4-9a7a-5e97e1127285
 - Ubuntu 24.04 LTS
 - ROS 2 Jazzy
 - CRANE-X7（7軸マニピュレータ）
-- Intel RealSense（深度カメラ）
+- Intel RealSense（D435 / D435i / D415。カラー画像だけを使い、深度は使わない）
 
 ## セットアップ
 
-ROS 2 Jazzy と GitHub の設定がまだの人は、先に [ROS 2 環境構築](docs/ros2_setup.md) を済ませてください。
-
-ここまでの手順は、ロボットやカメラをつながなくてもできます。実際に行ったときの記録は [docs/notes/setup-log-2026-10-02.md](docs/notes/setup-log-2026-10-02.md) にあります。
+ROS 2 Jazzy をまだ入れていない人は、先に [ROS 2 環境構築](docs/ros2_setup.md) を済ませてください。
 
 > [!WARNING]
 > `sudo` を含むコマンドは **1行ずつ** 貼り付けてください。まとめて貼り付けると、パスワードを聞かれている間に次の行がパスワードとして読み込まれ、残りが実行されません。
@@ -46,7 +44,7 @@ ROS 2 Jazzy と GitHub の設定がまだの人は、先に [ROS 2 環境構築]
 
 ```bash
 cd ~/ros2_ws/src
-gh repo clone ratarara/seisakuron2026_tukamukai
+git clone https://github.com/ratarara/seisakuron2026_tukamukai.git
 
 # CRANE-X7 の ROS 2 パッケージ（rt-net）
 git clone -b $ROS_DISTRO https://github.com/rt-net/crane_x7_ros.git
@@ -101,6 +99,8 @@ ros2 launch crane_x7_gazebo crane_x7_with_table.launch.py
 ```
 
 使い方（RViz での操作、サンプルの動かし方）は [docs/simulation.md](docs/simulation.md) にあります。
+
+ここまでの手順は、ロボットやカメラをつながなくてもできます。実際に行ったときの記録は [docs/notes/setup-log-2026-10-02.md](docs/notes/setup-log-2026-10-02.md) にあります。
 
 実機（CRANE-X7 本体）をつないで動かす手順は [docs/real_robot.md](docs/real_robot.md) にあります。
 
