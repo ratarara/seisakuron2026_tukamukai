@@ -13,7 +13,11 @@ CRANE-X7 と RealSense を使って、机の上にばらまいたテトリミノ
 3. ソルバーで枠を埋める配置と、置く順番を求める
 4. CRANE-X7 でピースを順につかみ、指定の位置・向きに置く（つかむ前に真上から撮り直して位置を直す）
 
-- デモ動画：（最終発表後に追加）
+- デモ動画：
+
+https://github.com/user-attachments/assets/7ecbc06a-d3e8-4dd4-9a7a-5e97e1127285
+
+
 - 実機の記録：[docs/tests/](docs/tests/)
 
 ## 動作環境
