@@ -146,54 +146,17 @@ ros2 launch tukamukai solver_viz.launch.py preset:=8x8  # 8×8
 
 ```
 seisakuron2026_tukamukai/
-├── README.md              # このファイル
-├── LICENSE                # ライセンス（GPL-3.0）
-├── CLAUDE.md              # Claude Code 向けのプロジェクトメモ
-├── .gitignore             # Git で管理しないファイルの一覧
-├── package.xml            # ROS 2 パッケージの情報と依存関係
-├── CMakeLists.txt         # ビルドの設定
-├── .github/workflows/
-│   └── build_and_test.yml  # PR のたびにビルドとテストを自動で行う
-├── include/tukamukai/     # ヘッダ（ROS に依存しない処理。使い方の説明つき）
-├── src/
-│   ├── pick_place_node.cpp  # 司令塔と動作：解いて、撮影姿勢で見て、つかんで置く
-│   ├── piece_tf_node.py   # 認識：ピースとケースを見つけて tf で出す
-│   ├── demo_view.py       # デモの画面
-│   ├── camera_calib.py    # カメラの取り付け位置の校正
-│   ├── solver.cpp         # ソルバー
-│   └── ...                # 座標の変換・置く順番・手の向きなど（docs/files.md）
-├── launch/
-│   ├── main.launch.py     # デモの入口（board:=4x4 / 8x8 / auto）
-│   ├── demo_4x4.launch.py・demo_8x8.launch.py  # 4×4・8×8 のデモの設定
-│   ├── camera_d415.launch.py  # カメラ（D415 / D435）とその位置
-│   ├── camera_calib.launch.py # カメラの取り付け位置の校正
-│   ├── pick_place.launch.py   # 動作のノードだけ（試験用のモードもここから）
-│   └── solver_viz.launch.py   # ソルバーの解の表示
-├── config/
-│   ├── tray_8x8.yaml      # 8×8 のピースの置き場
-│   ├── observation_pose.yaml  # 撮影姿勢
-│   └── solver_viz*.rviz   # ソルバーの解を表示する RViz の設定
-├── test/                  # テスト（gtest・pytest）
-├── docs/
-│   ├── real_robot.md      # 実機の動かし方（デモの手順はここ）
-│   ├── tests/             # 実機の試験の記録
-│   ├── minutes/           # 議事録
-│   ├── development.md     # 進捗管理・開発ルール
-│   ├── files.md           # 各ファイルの説明
-│   └── ...                # 環境構築・設計・調査メモなど
-├── perception/            # 認識（RealSense・OpenCV）の試作の置き場（堀さん）
-│   ├── README.md          # 置き方と、本番のノードへの移し方
-│   ├── scripts/           # 試作のコード
-│   ├── samples/           # テスト用の写真など（小さいもの）
-│   └── notes/             # 試した結果のメモ
-└── hardware/              # ハードのデータ（CAD・STL・設計値）
-    ├── README.md          # 置き方とブラウザからの上げ方
-    ├── dimensions.md      # 設計値の一覧
-    ├── handle/            # 取っ手
-    ├── prototypes/        # 1マス分の試作
-    ├── pieces/            # ピース7種類
-    └── case/              # ケース
+├── launch/       # 起動ファイル（入口は main.launch.py）
+├── src/          # プログラム（認識・ソルバー・動作・デモの画面）
+├── include/      # C++ のヘッダ
+├── config/       # 設定（ピースの置き場・撮影姿勢など）
+├── test/         # テスト
+├── docs/         # 実機の動かし方・設計・試験の記録
+├── hardware/     # ピース・ケースの CAD と設計値
+└── perception/   # 認識の試作
 ```
+
+各ファイルの説明は [docs/files.md](docs/files.md) にあります。
 
 ## ライセンス・謝辞
 
